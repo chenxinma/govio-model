@@ -1,0 +1,6 @@
+Table "crm"."customer" {
+  "customer_id" BIGSERIAL [pk, increment]
+  "code" VARCHAR(32) [unique, not null, note: '客户编码']
+  "name" VARCHAR(200)
+  Note: '客户主数据'
+}

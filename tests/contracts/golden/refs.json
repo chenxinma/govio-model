@@ -1,0 +1,46 @@
+[
+  {
+    "note": null,
+    "metadata": {},
+    "endpoints": [
+      {
+        "schemaName": null,
+        "tableName": "customer",
+        "fieldNames": [
+          "id"
+        ],
+        "relation": "1"
+      },
+      {
+        "schemaName": null,
+        "tableName": "orders",
+        "fieldNames": [
+          "customer_id"
+        ],
+        "relation": "*"
+      }
+    ]
+  },
+  {
+    "note": null,
+    "metadata": {},
+    "endpoints": [
+      {
+        "schemaName": null,
+        "tableName": "orders",
+        "fieldNames": [
+          "order_id"
+        ],
+        "relation": "1"
+      },
+      {
+        "schemaName": null,
+        "tableName": "order_line",
+        "fieldNames": [
+          "order_id"
+        ],
+        "relation": "*"
+      }
+    ]
+  }
+]

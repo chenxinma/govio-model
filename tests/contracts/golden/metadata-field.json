@@ -1,0 +1,122 @@
+{
+  "cde": {
+    "value": true,
+    "type": "bool",
+    "token": {
+      "start": {
+        "offset": 520,
+        "line": 20,
+        "column": 39
+      },
+      "end": {
+        "offset": 529,
+        "line": 20,
+        "column": 48
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  },
+  "definition": {
+    "value": "客户编码：全局唯一，来源 CRM",
+    "type": "string",
+    "token": {
+      "start": {
+        "offset": 531,
+        "line": 20,
+        "column": 50
+      },
+      "end": {
+        "offset": 561,
+        "line": 20,
+        "column": 80
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  },
+  "term_id": {
+    "value": "T_CUST_CODE",
+    "type": "string",
+    "token": {
+      "start": {
+        "offset": 563,
+        "line": 20,
+        "column": 82
+      },
+      "end": {
+        "offset": 585,
+        "line": 20,
+        "column": 104
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  },
+  "synonyms": {
+    "value": "客户号,客户编号",
+    "type": "string",
+    "token": {
+      "start": {
+        "offset": 587,
+        "line": 20,
+        "column": 106
+      },
+      "end": {
+        "offset": 607,
+        "line": 20,
+        "column": 126
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  },
+  "dq_rules": {
+    "value": "[{\"type\":\"unique\"},{\"type\":\"not_null\"}]",
+    "type": "string",
+    "token": {
+      "start": {
+        "offset": 609,
+        "line": 20,
+        "column": 128
+      },
+      "end": {
+        "offset": 668,
+        "line": 20,
+        "column": 187
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  }
+}

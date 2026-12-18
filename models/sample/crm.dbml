@@ -1,0 +1,49 @@
+// 主题域：crm（客户）
+// 3NF 贴源层。治理属性在表级声明；一期只跑 3NF 规则（D29）
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  owner: "张三",
+  steward: "李四",
+  custodian: "DBA 组",
+  system_of_record: "crm_prod.public.customer",
+  source: "crm_prod.public.customer",
+  retention: "长期保留",
+  update_frequency: "实时",
+  lifecycle_state: "draft",
+  dependencies: "region_code>region_name"
+] {
+  id bigint [pk, increment, definition: "客户代理主键（无业务含义）"]
+  code varchar(32) [not null, unique, cde: true, definition: "客户编码：全局唯一，来源 CRM", term_id: "T_CUST_CODE", synonyms: "客户号,客户编号", dq_rules: "[{\"type\":\"unique\"},{\"type\":\"not_null\"}]"]
+  name varchar(200) [not null, definition: "客户名称", term_id: "T_CUST_NAME"]
+  status varchar(20) [not null, default: 'active', definition: "客户状态", code_set: "CS_CUST_STATUS", allowed_values: "active,churned,frozen"]
+  id_card varchar(32) [definition: "身份证号", sensitivity: "个人信息", masking: "展示时保留前 3 后 4", retention: "脱敏后保留 5 年"]
+  region_code varchar(10) [definition: "所属大区编码", term_id: "T_REGION"]
+  region_name varchar(50) [definition: "所属大区名称（冗余，由 region_code 决定 → N3-003 传递依赖）", derived: "region_code → dim_region.name"]
+  created_at timestamp [not null, definition: "创建时间", timezone: "UTC"]
+
+  Note: '客户主数据（贴源 3NF）。故意留一处传递依赖 region_code>region_name 供 N3-003 判定。'
+}
+
+Table customer_contact [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  owner: "张三",
+  steward: "李四",
+  custodian: "DBA 组",
+  system_of_record: "crm_prod.public.customer_contact",
+  source: "crm_prod.public.customer_contact",
+  lifecycle_state: "draft"
+] {
+  id bigint [pk, increment, definition: "联系方式代理主键"]
+  customer_id bigint [not null, definition: "所属客户"]
+  contact_type varchar(20) [not null, definition: "联系方式类型", code_set: "CS_CONTACT_TYPE"]
+  contact_value varchar(200) [not null, definition: "联系方式值", sensitivity: "个人信息"]
+  is_primary boolean [not null, default: false, definition: "是否主要联系人"]
+
+  Note: '客户联系方式（1:N 明细，未声明 FK 供 N3-005 反例用）'
+}
+
+Ref: customer.id < customer_contact.customer_id

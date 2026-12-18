@@ -1,0 +1,5 @@
+CREATE TABLE "c" (
+  "id" BIGSERIAL PRIMARY KEY,
+  "code" "VARCHAR(32)" NOT NULL,
+  "name" "VARCHAR(200)"
+);

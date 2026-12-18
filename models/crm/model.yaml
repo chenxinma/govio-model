@@ -1,0 +1,28 @@
+# 模型工程清单（spec §12.3 / 路线图 §6.1）
+name: crm-source-sample
+version: 0.1.0
+paradigm: 3nf            # 一期只支持 3nf（D29）；star / datavault 为二期占位
+lifecycle_state: draft
+
+# 项目级治理属性（F5/O14：DBML 的 Project 块拒绝自定义属性 code 3006，故工程级键落这里）
+# 表级可覆盖；domain 级继承见 R14，M3 实现
+owner: 张三                # Data Owner（业务，Accountable，唯一）—— 不得与 steward/custodian 合并
+steward: 李四              # Business Data Steward（Responsible）
+custodian: DBA 组          # Data Custodian（IT）
+system_of_record: crm_prod # 权威数据源（DCMM 数据分布 / BCBS 239）
+
+# 输入指纹：说明书第 1 节用，A1 字节可复现的依据之一
+inputs:
+  entry: models/crm/source.dbml   # 单一入口；多文件工程靠 `use * from` 带出依赖（F6：use 不传递）
+  materials: []          # 四份素材（T1–T4）到位后填 materials/*.csv
+  tds_source: null       # tds-source.yaml 路径；null = 走 CSV adapter 或降 unknown
+
+# 规则集：缺省用产品默认码表 src/semantics/checks.default.yaml（M2 落地）
+# 工程级覆盖写 checks.yaml（D30），覆盖 severity/enabled 须留痕
+checks: default
+
+# 门槛（D17 修订）：一期唯一门槛 = error 级 findings = 0；Scorecard 分数只出分不阻塞
+gate:
+  mode: strict           # strict | reference_only（后者须写证据包留痕，SC-004）
+  block_on: [error]
+  scorecard_thresholds: null   # 一期不启用（null）；二期按试点分布定值

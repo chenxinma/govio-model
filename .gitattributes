@@ -1,0 +1,46 @@
+# 行尾统一为 LF —— 对本项目是**验收要求**，不是风格偏好。
+#
+# 为什么：A1 判据要求「同一 DSL + 同一素材两次导出字节一致」，`verify:determinism`
+# 与 14 份 golden 快照（A6 契约网）都建立在字节可复现上。本机 core.autocrlf=true 时，
+# 仓库存 LF、checkout 出 CRLF —— 换一个机器克隆，`.dbml` 夹具与 golden 的字节就变了，
+# 而说明书要作为 DCMM「制度+执行+结果」证据材料交付，跨机器不可复现即失效。
+#
+# 注意：`tests/contracts/golden.mjs` 另有 CRLF→LF 归一作为第二道防线，
+# 但那只是防假失败；真正的保证在这里。
+
+* text=auto eol=lf
+
+# 明确按文本处理（这些是确定性链条上的关键文件）
+*.dbml   text eol=lf
+*.yaml   text eol=lf
+*.yml    text eol=lf
+*.json   text eol=lf
+*.md     text eol=lf
+*.ts     text eol=lf
+*.mts    text eol=lf
+*.mjs    text eol=lf
+*.cjs    text eol=lf
+*.js     text eol=lf
+*.sql    text eol=lf
+*.txt    text eol=lf
+*.css    text eol=lf
+*.html   text eol=lf
+
+# golden 快照：字节即判据，绝不允许行尾转换
+tests/contracts/golden/** text eol=lf
+
+# 二进制：不做任何转换（M6 画布可能引入图片）
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.gif    binary
+*.ico    binary
+*.woff   binary
+*.woff2  binary
+*.ttf    binary
+*.pdf    binary
+*.parquet binary
+
+# Windows 脚本保留 CRLF（否则 cmd 可能解析异常）
+*.bat    text eol=crlf
+*.cmd    text eol=crlf

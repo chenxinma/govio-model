@@ -1,0 +1,1590 @@
+# govio-model 产品级默认码表（D30：规则集配置化 / D24：码号以 check-catalog 为唯一权威）
+#
+# 本文件由 scripts/gen-checks.mjs 从 docs/proposal/2026-12-13-govio-model-check-catalog.md 生成，
+# 之后作为 severity / enabled / phase / params / needs 的**权威**；码号与标题仍以清单为准，
+# 两者由 npm run verify:catalog 双向守漂移。
+#
+# 工程级覆盖写在模型工程的 checks.yaml（覆盖须带 reason + approved_by，说明书双口径呈报，D30/R13）。
+#
+# 字段：
+#   code       码号（组前缀-序号）
+#   group      码组
+#   title      检查什么（与清单逐字一致）
+#   criterion  判据/触发
+#   severity   error（阻塞定稿）| warn | info | unknown（不报违规，进人工确认清单）
+#   auto       true = 可机器判定 | false = 需 Agent 草案 + 人裁决
+#   phase      1 = 一期 | 2 = 延后二期（D27 Data Vault 整组 / D29 Star 整组 / 逐条延后项）
+#   enabled    phase 2 一律 false
+#   needs      外部输入依赖，决定 Tier 与执行时机（D28）：
+#              dsl | materials | tds | graph | reverse | stats | scorecard | human | config | datasource
+#              编辑时防抖只跑 needs == [dsl] 的规则
+#   hoberman   映射到 Hoberman Scorecard 十类（清单 §0）
+#   params     可配阈值
+#   fixture    夹具目录（A4：enabled 规则逐条 ≥1 用例，夹具目录名 = 码号）
+
+version: 1
+generated_from: "docs/proposal/2026-12-13-govio-model-check-catalog.md"
+
+checks:
+  - code: CM-001
+    group: CM
+    title: "名称非普通标识符"
+    criterion: "含空格、连字符、保留字、非 ASCII（规范包可放宽中文）"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Standards, Structure]
+    fixture: tests/fixtures/CM/CM-001
+  - code: CM-002
+    group: CM
+    title: "名称超长"
+    criterion: "超过目标方言上限（取最严：PG 63 / MySQL 64 / Oracle 128）"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Standards, Structure]
+    params:
+      max_identifier_chars: 63
+      note: "取最严：PG 63 / MySQL 64 / Oracle 128"
+    fixture: tests/fixtures/CM/CM-002
+  - code: CM-003
+    group: CM
+    title: "命名不符规范包"
+    criterion: "前缀/后缀/单复数/大小写风格（`dim_`/`fct_`/`hub_`/`lnk_`/`sat_` 等，规范包可配）"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Standards, Structure]
+    fixture: tests/fixtures/CM/CM-003
+  - code: CM-004
+    group: CM
+    title: "拼音缩写或无意义名"
+    criterion: "命中规范包黑名单（`tmp`/`test`/`a1`/纯拼音首字母）"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Standards, Structure]
+    fixture: tests/fixtures/CM/CM-004
+  - code: CM-005
+    group: CM
+    title: "同名不同义"
+    criterion: "不同 domain 下同名表/列但 `definition`/`term_id` 不同"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Standards, Structure]
+    fixture: tests/fixtures/CM/CM-005
+  - code: CM-006
+    group: CM
+    title: "缺 note/定义"
+    criterion: "表或列既无 `definition` 也无 note"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Standards, Structure]
+    fixture: tests/fixtures/CM/CM-006
+  - code: CM-007
+    group: CM
+    title: "类型不在企业允许清单"
+    criterion: "如禁用 float 存金额、禁用 text 存码值、禁用无精度 decimal"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Standards, Structure]
+    fixture: tests/fixtures/CM/CM-007
+  - code: CM-008
+    group: CM
+    title: "精度/标度不合理"
+    criterion: "decimal 无 precision；scale > precision；长度 0 或超上限"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Standards, Structure]
+    fixture: tests/fixtures/CM/CM-008
+  - code: CM-009
+    group: CM
+    title: "表名与主题域不一致"
+    criterion: "表在 domain A 但命名前缀属 B"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Standards, Structure]
+    fixture: tests/fixtures/CM/CM-009
+  - code: N3-001
+    group: N3
+    title: "实体无声明键"
+    criterion: "无 PK 且无候选键声明"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/N3/N3-001
+  - code: N3-002
+    group: N3
+    title: "部分依赖"
+    criterion: "复合键的非键属性只依赖键的一部分（需 `dependencies` 声明）"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/N3/N3-002
+  - code: N3-003
+    group: N3
+    title: "传递依赖"
+    criterion: "非键属性决定另一非键属性"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/N3/N3-003
+  - code: N3-014
+    group: N3
+    title: "函数依赖未声明"
+    criterion: "表有 ≥3 个非键属性但无 `dependencies` → N3-002/003 降级"
+    severity: unknown
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/N3/N3-014
+  - code: N3-004
+    group: N3
+    title: "重复组/多值列"
+    criterion: "一列存逗号分隔多值、JSON 数组当属性"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/N3/N3-004
+  - code: N3-005
+    group: N3
+    title: "FK 悬空"
+    criterion: "引用的表/列不存在"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/N3/N3-005
+  - code: N3-006
+    group: N3
+    title: "FK 类型不一致"
+    criterion: "与被引列类型/长度/字符集不同"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/N3/N3-006
+  - code: N3-007
+    group: N3
+    title: "循环依赖"
+    criterion: "FK 成环（自引用除外）"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/N3/N3-007
+  - code: N3-008
+    group: N3
+    title: "自引用无说明"
+    criterion: "自引用未声明层级或终止条件"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/N3/N3-008
+  - code: N3-009
+    group: N3
+    title: "孤立实体"
+    criterion: "无任何关系且不归属任何业务过程"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/N3/N3-009
+  - code: N3-010
+    group: N3
+    title: "冗余列"
+    criterion: "可由同表其他列推导但未标 `derived` + 公式"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/N3/N3-010
+  - code: N3-011
+    group: N3
+    title: "M:N 未落关联表"
+    criterion: "ref 使用 `<>` 而无中间表"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/N3/N3-011
+  - code: N3-012
+    group: N3
+    title: "关联表缺复合唯一"
+    criterion: "两个 FK 组合无 unique/PK"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/N3/N3-012
+  - code: N3-013
+    group: N3
+    title: "声明的键与 FD 冲突"
+    criterion: "声明键不能函数决定所有非键属性"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/N3/N3-013
+  - code: ST-001
+    group: ST
+    title: "fact 无 grain"
+    criterion: "`kind: fact` 但无 `grain`"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-001
+  - code: ST-002
+    group: ST
+    title: "grain 不决定所用属性"
+    criterion: "grain + 维度组合无法唯一确定一行"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-002
+  - code: ST-003
+    group: ST
+    title: "grain 属性无列"
+    criterion: "grain 里点名的属性在 fact 无对应列"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-003
+  - code: ST-022
+    group: ST
+    title: "fact_type 与 grain 不匹配"
+    criterion: "如 `periodic_snapshot` 但 grain 未含周期"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-022
+  - code: ST-004
+    group: ST
+    title: "fact 直连 fact"
+    criterion: "两 fact 间存在 ref 且不经维度"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-004
+  - code: ST-005
+    group: ST
+    title: "非退化维度无 dim"
+    criterion: "fact 有维度语义列但无对应维表且未标 `degenerate`"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-005
+  - code: ST-006
+    group: ST
+    title: "一致性维度重复定义"
+    criterion: "同一实体存在多个 dim 表且属性集重叠"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-006
+  - code: ST-011
+    group: ST
+    title: "fact 的维度 FK 可空"
+    criterion: "维度外键未 NOT NULL 且无「未知成员」约定"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-011
+  - code: ST-012
+    group: ST
+    title: "缺日期维"
+    criterion: "fact 有时间列但未连 `dim_date`（或 role-playing 日期维）"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-012
+  - code: ST-013
+    group: ST
+    title: "角色扮演维未声明"
+    criterion: "同一 dim 被多次引用但无 `role`"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-013
+  - code: ST-014
+    group: ST
+    title: "flag 列过多未收 junk"
+    criterion: "fact/维表布尔标记列 > 阈值（默认 5）且无 junk 维"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    params:
+      max_flag_columns: 5
+    fixture: tests/fixtures/ST/ST-014
+  - code: ST-015
+    group: ST
+    title: "M2M 缺 bridge"
+    criterion: "多对多关系无 bridge 表，或 bridge 缺 `weighting_factor`"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-015
+  - code: ST-007
+    group: ST
+    title: "度量未声明可加性"
+    criterion: "`measure: true` 但无 `additivity`"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-007
+  - code: ST-008
+    group: ST
+    title: "半可加未说明范围"
+    criterion: "`semi_additive` 但无 `not_additive_over`"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-008
+  - code: ST-009
+    group: ST
+    title: "可加度量非数值"
+    criterion: "`additive` 但类型非数值"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-009
+  - code: ST-010
+    group: ST
+    title: "比率类被声明可加"
+    criterion: "类型/名称为比率占比却标 `additive` 且无反证"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-010
+  - code: ST-021
+    group: ST
+    title: "fact 无度量"
+    criterion: "fact 全是维度列"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-021
+  - code: ST-025
+    group: ST
+    title: "累积快照缺里程碑"
+    criterion: "`accumulating_snapshot` 但里程碑日期列不足 2 个"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-025
+  - code: ST-016
+    group: ST
+    title: "SCD2 缺三列"
+    criterion: "`scd: 2` 但缺 valid_from/valid_to/is_current"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-016
+  - code: ST-017
+    group: ST
+    title: "SCD2 代理键问题"
+    criterion: "无代理键或代理键非唯一"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-017
+  - code: ST-018
+    group: ST
+    title: "SCD3 缺前值列"
+    criterion: "`scd: 3` 但无 `previous_<attr>`"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-018
+  - code: ST-019
+    group: ST
+    title: "维表无层级或层级断裂"
+    criterion: "无 `hierarchy`，或 levels 细→粗不连续"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-019
+  - code: ST-020
+    group: ST
+    title: "维度里混度量"
+    criterion: "维表含聚合数值列且未说明"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-020
+  - code: ST-023
+    group: ST
+    title: "退化维重复"
+    criterion: "标 `degenerate` 的列同时存在于某 dim 表"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-023
+  - code: ST-024
+    group: ST
+    title: "雪花化过度"
+    criterion: "维度层级拆成多表但无 hierarchy 声明"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/ST/ST-024
+  - code: DV-001
+    group: DV
+    title: "Hub 无业务键"
+    criterion: "`kind: hub` 但无 `bk: true` 列"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-001
+  - code: DV-002
+    group: DV
+    title: "复合 BK 未声明顺序"
+    criterion: "Hub 多个 bk 列但未声明组合与顺序"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-002
+  - code: DV-003
+    group: DV
+    title: "Link 未连 ≥2 Hub"
+    criterion: "Link 的 ref 指向 Hub 数 < 2"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-003
+  - code: DV-004
+    group: DV
+    title: "Link 缺审计列"
+    criterion: "Link 无代理键或无 load_dts/record source"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-004
+  - code: DV-005
+    group: DV
+    title: "Hub/Link 无 Satellite"
+    criterion: "无任何 Sat 挂靠"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-005
+  - code: DV-006
+    group: DV
+    title: "Sat 未声明归属"
+    criterion: "`kind: satellite` 但无 `hub`/`link` 指向"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-006
+  - code: DV-007
+    group: DV
+    title: "Sat 之间互引"
+    criterion: "Sat 的 ref 指向另一 Sat"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-007
+  - code: DV-008
+    group: DV
+    title: "Sat 缺 delta/审计列"
+    criterion: "无 hashdiff，或缺 load_dts / load_end_date / record source"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-008
+  - code: DV-009
+    group: DV
+    title: "命名不符前缀"
+    criterion: "未按 `hub_/lnk_/sat_`（规范包可配）"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-009
+  - code: DV-010
+    group: DV
+    title: "Hub 存描述性属性"
+    criterion: "Hub 里出现非键、非审计的描述列（应入 Sat）"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-010
+  - code: DV-011
+    group: DV
+    title: "Link 存非键属性未挂 Sat"
+    criterion: "Link 有描述列但无 Link Satellite"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-011
+  - code: DV-012
+    group: DV
+    title: "PIT/Bridge 放错层"
+    criterion: "PIT/bridge 标在 `layer: vault` 而非集市/business vault"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-012
+  - code: DV-013
+    group: DV
+    title: "多 Sat 列重叠"
+    criterion: "同 Hub 多个 Sat 出现相同属性"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-013
+  - code: DV-015
+    group: DV
+    title: "Hub BK 追不到源列"
+    criterion: "无 `source` 映射或映射列不存在"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-015
+  - code: DV-016
+    group: DV
+    title: "Sat 缺生效时间"
+    criterion: "无 SCD 语义列（无法表达历史）"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-016
+  - code: DV-017
+    group: DV
+    title: "多活 Sat 未声明分工"
+    criterion: "同 Hub ≥2 个 Sat 但未说明各自承载什么"
+    severity: info
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-017
+  - code: DV-014
+    group: DV
+    title: "违反追加式演进"
+    criterion: "对已发布 Hub/Link/Sat 删列/改类型/改 BK"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Correctness, Structure]
+    fixture: tests/fixtures/DV/DV-014
+  - code: XS-001
+    group: XS
+    title: "共享实体/一致性维度追不到源"
+    criterion: "mart 的**共享实体**（二期含 dim）未映射到上游 `source` 表（vault Hub 分支二期启用）"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Consistency, Correctness]
+    fixture: tests/fixtures/XS/XS-001
+  - code: XS-002
+    group: XS
+    title: "Hub BK 追不到源列"
+    criterion: "见 DV-015（跨层视角复核）"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Consistency, Correctness]
+    fixture: tests/fixtures/XS/XS-002
+  - code: XS-003
+    group: XS
+    title: "权威源未命中"
+    criterion: "`standard`/`metric_code`/`term_id` 在 TDS/图谱查不到"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, tds, graph]
+    hoberman: [Consistency, Correctness]
+    fixture: tests/fixtures/XS/XS-003
+  - code: XS-004
+    group: XS
+    title: "层间缺映射"
+    criterion: "mart 的表未映射到上游（vault/source）"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Consistency, Correctness]
+    fixture: tests/fixtures/XS/XS-004
+  - code: XS-005
+    group: XS
+    title: "层间类型不一致"
+    criterion: "如 source `varchar(32)` → mart `varchar(20)` 且无截断说明"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Consistency, Correctness]
+    fixture: tests/fixtures/XS/XS-005
+  - code: XS-006
+    group: XS
+    title: "可空性收紧无说明"
+    criterion: "上游可空 → 下游 NOT NULL 且无默认值/清洗规则"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Consistency, Correctness]
+    fixture: tests/fixtures/XS/XS-006
+  - code: XS-007
+    group: XS
+    title: "下游出现无来源列"
+    criterion: "mart 列在上游找不到且未标 `derived` + 公式"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Consistency, Correctness]
+    fixture: tests/fixtures/XS/XS-007
+  - code: XS-008
+    group: XS
+    title: "domain 归属冲突"
+    criterion: "被跨 domain 引用为**共享实体**（二期含一致性维度）但定义不同"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Consistency, Correctness]
+    fixture: tests/fixtures/XS/XS-008
+  - code: XS-009
+    group: XS
+    title: "码值集冲突"
+    criterion: "同一 `code_set` 在两处允许值不同"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Consistency, Correctness]
+    fixture: tests/fixtures/XS/XS-009
+  - code: XS-010
+    group: XS
+    title: "跨模型工程引用未声明"
+    criterion: "引用了另一个模型工程的表"
+    severity: warn
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Consistency, Correctness]
+    fixture: tests/fixtures/XS/XS-010
+  - code: GV-001
+    group: GV
+    title: "缺 owner"
+    criterion: "表与所属 domain 都无 `owner`"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/GV/GV-001
+  - code: GV-002
+    group: GV
+    title: "缺 steward"
+    criterion: "同上"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/GV/GV-002
+  - code: GV-003
+    group: GV
+    title: "缺 custodian"
+    criterion: "同上"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/GV/GV-003
+  - code: GV-004
+    group: GV
+    title: "三角色混填"
+    criterion: "owner = steward = custodian 且无说明"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/GV/GV-004
+  - code: GV-005
+    group: GV
+    title: "缺权威源"
+    criterion: "无 `system_of_record`"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/GV/GV-005
+  - code: GV-006
+    group: GV
+    title: "权威源与来源不一致"
+    criterion: "`source` 指向 A，`system_of_record` 写 B"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/GV/GV-006
+  - code: GV-007
+    group: GV
+    title: "CDE 未标识"
+    criterion: "素材/图谱标为关键数据元素但模型未标 `cde`"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, materials, graph]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/GV/GV-007
+  - code: GV-008
+    group: GV
+    title: "敏感列未分级"
+    criterion: "命中个人信息/敏感词但无 `sensitivity`"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, materials]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/GV/GV-008
+  - code: GV-009
+    group: GV
+    title: "个人信息缺脱敏或保留期"
+    criterion: "`sensitivity` 为个人信息但无脱敏说明或 `retention`"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/GV/GV-009
+  - code: GV-010
+    group: GV
+    title: "缺保留期"
+    criterion: "无 `retention`"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/GV/GV-010
+  - code: GV-011
+    group: GV
+    title: "缺更新频率/时效"
+    criterion: "无 `update_frequency` 且无 `freshness_sla`"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/GV/GV-011
+  - code: GV-012
+    group: GV
+    title: "未过门槛却标定稿"
+    criterion: "`lifecycle_state: approved` 但存在 error findings"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/GV/GV-012
+  - code: GV-013
+    group: GV
+    title: "已发布模型无变更单"
+    criterion: "`published` 后被改但无 ChangeSet"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/GV/GV-013
+  - code: GV-014
+    group: GV
+    title: "责任人不在归属表"
+    criterion: "`owner`/`steward` 未出现在 T4 素材中"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, materials]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/GV/GV-014
+  - code: GV-015
+    group: GV
+    title: "domain 无归属"
+    criterion: "主题域继承不到 owner/steward"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/GV/GV-015
+  - code: GL-001
+    group: GL
+    title: "未挂术语"
+    criterion: "表/列无 `term_id`（术语挂接率的分母）"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Definitions, Standards, Consistency]
+    fixture: tests/fixtures/GL/GL-001
+  - code: GL-002
+    group: GL
+    title: "缺定义"
+    criterion: "无 `definition`"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Definitions, Standards, Consistency]
+    fixture: tests/fixtures/GL/GL-002
+  - code: GL-003
+    group: GL
+    title: "定义是占位"
+    criterion: "定义为「无/待补/TBD」或与名称完全相同"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Definitions, Standards, Consistency]
+    fixture: tests/fixtures/GL/GL-003
+  - code: GL-004
+    group: GL
+    title: "同名异义"
+    criterion: "同一 `term_id` 对应多个不同 `definition`"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Definitions, Standards, Consistency]
+    fixture: tests/fixtures/GL/GL-004
+  - code: GL-005
+    group: GL
+    title: "异名同义"
+    criterion: "定义高度重合但 `term_id` 不同"
+    severity: info
+    auto: false
+    phase: 1
+    enabled: true
+    needs: [dsl, human]
+    hoberman: [Definitions, Standards, Consistency]
+    fixture: tests/fixtures/GL/GL-005
+  - code: GL-006
+    group: GL
+    title: "定义与 TDS 不一致"
+    criterion: "`definition` 与 TDS 标准定义冲突"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, tds]
+    hoberman: [Definitions, Standards, Consistency]
+    fixture: tests/fixtures/GL/GL-006
+  - code: GL-007
+    group: GL
+    title: "缺同义词"
+    criterion: "图谱/历史里存在别名命中失败但无 `synonyms`"
+    severity: info
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, graph]
+    hoberman: [Definitions, Standards, Consistency]
+    fixture: tests/fixtures/GL/GL-007
+  - code: GL-008
+    group: GL
+    title: "码值列无允许值"
+    criterion: "枚举/码值列未挂 `code_set` 也未列允许值"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Definitions, Standards, Consistency]
+    fixture: tests/fixtures/GL/GL-008
+  - code: GL-009
+    group: GL
+    title: "码值与标准不一致"
+    criterion: "允许值集合与 TDS 标准的码值定义不同"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, tds]
+    hoberman: [Definitions, Standards, Consistency]
+    fixture: tests/fixtures/GL/GL-009
+  - code: GL-010
+    group: GL
+    title: "缺单位/表示类"
+    criterion: "金额无币种、时长无单位、比例无基数（ISO 11179 表示类）"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Definitions, Standards, Consistency]
+    fixture: tests/fixtures/GL/GL-010
+  - code: GL-011
+    group: GL
+    title: "定义含歧义词"
+    criterion: "定义里出现「大约/一般/原则上」等不可测措辞"
+    severity: info
+    auto: false
+    phase: 1
+    enabled: true
+    needs: [dsl, human]
+    hoberman: [Definitions, Standards, Consistency]
+    fixture: tests/fixtures/GL/GL-011
+  - code: CV-001
+    group: CV
+    title: "业务过程未建模"
+    criterion: "T1 素材里的业务过程在覆盖矩阵无对应 **entity/表**（二期含 fact）"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, materials]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/CV/CV-001
+  - code: CV-002
+    group: CV
+    title: "需求未落地"
+    criterion: "`requirement_refs` 指向的需求无对应模型元素"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, materials]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/CV/CV-002
+  - code: CV-003
+    group: CV
+    title: "指标不可算"
+    criterion: "T3 指标找不到 fact + 维度 + grain 组合"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/CV/CV-003
+  - code: CV-004
+    group: CV
+    title: "孤儿元素"
+    criterion: "模型元素无需求来源且无「通用性」理由"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/CV/CV-004
+  - code: CV-005
+    group: CV
+    title: "维度未被复用"
+    criterion: "某维度只服务一个业务过程（可能漏了一致性维度复用）"
+    severity: info
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/CV/CV-005
+  - code: CV-006
+    group: CV
+    title: "一致性维度列不一致"
+    criterion: "同名维度在多个 fact 中属性集不同"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/CV/CV-006
+  - code: CV-007
+    group: CV
+    title: "素材缺失"
+    criterion: "缺 T1/T3/T4 → 覆盖率与可算率无法计算"
+    severity: unknown
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [materials]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/CV/CV-007
+  - code: CV-008
+    group: CV
+    title: "指标维度/实体不存在"
+    criterion: "T3 里点名的维度（**一期口径：实体/表**）在模型中不存在"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, materials]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/CV/CV-008
+  - code: CV-009
+    group: CV
+    title: "空主题域"
+    criterion: "domain 下无任何表"
+    severity: info
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Completeness]
+    fixture: tests/fixtures/CV/CV-009
+  - code: DQ-001
+    group: DQ
+    title: "列无质量规则"
+    criterion: "无任何 `dq_rules` 声明"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Data]
+    fixture: tests/fixtures/DQ/DQ-001
+  - code: DQ-002
+    group: DQ
+    title: "规则无法映射 TDS"
+    criterion: "规则类型/粒度 TDS 不支持"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, tds]
+    hoberman: [Data]
+    fixture: tests/fixtures/DQ/DQ-002
+  - code: DQ-003
+    group: DQ
+    title: "CDE 无规则或 TDS 未建"
+    criterion: "`cde: true` 但无强规则，或 TDS 里查不到对应规则（**覆盖缺口**）"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, tds]
+    hoberman: [Data]
+    fixture: tests/fixtures/DQ/DQ-003
+  - code: DQ-004
+    group: DQ
+    title: "无时效声明"
+    criterion: "无 `freshness_sla`"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Data]
+    fixture: tests/fixtures/DQ/DQ-004
+  - code: DQ-005
+    group: DQ
+    title: "与 TDS 已建规则不一致"
+    criterion: "阈值/类型/有无不同 → **drift，以 TDS 为执行权威**"
+    severity: error
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, tds]
+    hoberman: [Data]
+    fixture: tests/fixtures/DQ/DQ-005
+  - code: DQ-006
+    group: DQ
+    title: "PK 无唯一性规则"
+    criterion: "声明了 PK/unique 但 TDS 无对应唯一性检核"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, tds]
+    hoberman: [Data]
+    fixture: tests/fixtures/DQ/DQ-006
+  - code: DQ-007
+    group: DQ
+    title: "NOT NULL 无非空规则"
+    criterion: "同上（非空）"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, tds]
+    hoberman: [Data]
+    fixture: tests/fixtures/DQ/DQ-007
+  - code: DQ-008
+    group: DQ
+    title: "码值列无值域规则"
+    criterion: "有 `code_set` 但无值域检核"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, tds]
+    hoberman: [Data]
+    fixture: tests/fixtures/DQ/DQ-008
+  - code: DQ-009
+    group: DQ
+    title: "FK 无完整性规则"
+    criterion: "有 ref 但无孤儿率检核"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, tds]
+    hoberman: [Data]
+    fixture: tests/fixtures/DQ/DQ-009
+  - code: DQ-010
+    group: DQ
+    title: "长期不合格未标注"
+    criterion: "TDS 合格率持续低于阈值但模型未记「已知问题」"
+    severity: info
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, tds]
+    hoberman: [Data]
+    fixture: tests/fixtures/DQ/DQ-010
+  - code: DQ-011
+    group: DQ
+    title: "规则阈值不可测"
+    criterion: "阈值为「少量重复」等不可比表述"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Data]
+    fixture: tests/fixtures/DQ/DQ-011
+  - code: RV-001
+    group: RV
+    title: "基数未确认"
+    criterion: "逆向得到的 ref `cardinality: unknown`"
+    severity: info
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, reverse]
+    hoberman: [Correctness]
+    fixture: tests/fixtures/RV/RV-001
+  - code: RV-002
+    group: RV
+    title: "证据只有名称相似"
+    criterion: "`evidence` 仅为 `name:similarity`，无值重叠证据"
+    severity: info
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, reverse]
+    hoberman: [Correctness]
+    fixture: tests/fixtures/RV/RV-002
+  - code: RV-003
+    group: RV
+    title: "低置信被采纳"
+    criterion: "`confidence` < 阈值（默认 0.6）却已进正式模型"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, reverse]
+    hoberman: [Correctness]
+    params:
+      min_confidence: 0.6
+    fixture: tests/fixtures/RV/RV-003
+  - code: RV-004
+    group: RV
+    title: "类型被归一改写"
+    criterion: "逆向后类型归一 pass 改写过（记录前后值）"
+    severity: info
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, reverse]
+    hoberman: [Correctness]
+    fixture: tests/fixtures/RV/RV-004
+  - code: RV-005
+    group: RV
+    title: "源表未登记"
+    criterion: "源表在 TDS/图谱元数据中不存在"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, reverse, tds, graph]
+    hoberman: [Correctness]
+    fixture: tests/fixtures/RV/RV-005
+  - code: RV-006
+    group: RV
+    title: "提议区未处理"
+    criterion: "Agent 提议的构件既未采纳也未拒绝"
+    severity: info
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, reverse]
+    hoberman: [Correctness]
+    fixture: tests/fixtures/RV/RV-006
+  - code: RV-007
+    group: RV
+    title: "模型与实库漂移"
+    criterion: "与实库结构比对不一致"
+    severity: error
+    auto: true
+    phase: 2
+    enabled: false
+    needs: [dsl, reverse, datasource]
+    hoberman: [Correctness]
+    fixture: tests/fixtures/RV/RV-007
+  - code: PH-001
+    group: PH
+    title: "目标方言不支持的构造"
+    criterion: "Trino 无 PK/FK/UNIQUE/CHECK/INDEX/ENUM/SEQUENCE → 降级为「逻辑约束」"
+    severity: info
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Data, Structure]
+    fixture: tests/fixtures/PH/PH-001
+  - code: PH-002
+    group: PH
+    title: "DuckDB 无 identity"
+    criterion: "`increment` → 自动改写为 SEQUENCE + nextval"
+    severity: info
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Data, Structure]
+    fixture: tests/fixtures/PH/PH-002
+  - code: PH-003
+    group: PH
+    title: "缺索引"
+    criterion: "高频查询/连接列无索引（需查询模式素材，无素材则 unknown）"
+    severity: info
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, stats]
+    hoberman: [Data, Structure]
+    fixture: tests/fixtures/PH/PH-003
+  - code: PH-004
+    group: PH
+    title: "大表无分区/分布声明"
+    criterion: "行数量级超阈值（默认 1 亿）但无分区/分布键说明"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl, stats]
+    hoberman: [Data, Structure]
+    params:
+      large_table_rows: 100000000
+    fixture: tests/fixtures/PH/PH-004
+  - code: PH-005
+    group: PH
+    title: "超宽表"
+    criterion: "列数 > 阈值（默认 200）"
+    severity: info
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Data, Structure]
+    params:
+      wide_table_columns: 200
+    fixture: tests/fixtures/PH/PH-005
+  - code: PH-006
+    group: PH
+    title: "大字段进键或索引"
+    criterion: "text/blob/长 varchar 参与 PK/索引"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Data, Structure]
+    fixture: tests/fixtures/PH/PH-006
+  - code: PH-007
+    group: PH
+    title: "缺字符集/排序规则"
+    criterion: "跨库迁移目标含 MySQL/Oracle 但未声明"
+    severity: info
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Data, Structure]
+    fixture: tests/fixtures/PH/PH-007
+  - code: PH-008
+    group: PH
+    title: "时间列无时区语义"
+    criterion: "timestamp 未声明时区或 UTC 约定"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [dsl]
+    hoberman: [Data, Structure]
+    fixture: tests/fixtures/PH/PH-008
+  - code: SC-001
+    group: SC
+    title: "总分低于阈值"
+    criterion: "Scorecard 总分 < 配置阈值（按档位）"
+    severity: info
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [scorecard]
+    hoberman: []
+    fixture: tests/fixtures/SC/SC-001
+  - code: SC-002
+    group: SC
+    title: "单类低于阈值"
+    criterion: "任一类别得分 < 单类阈值"
+    severity: info
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [scorecard]
+    hoberman: []
+    fixture: tests/fixtures/SC/SC-002
+  - code: SC-003
+    group: SC
+    title: "人判三类未裁决"
+    criterion: "Abstraction / Readability / Definitions 未由人确认"
+    severity: info
+    auto: false
+    phase: 1
+    enabled: true
+    needs: [human]
+    hoberman: []
+    fixture: tests/fixtures/SC/SC-003
+  - code: SC-004
+    group: SC
+    title: "门槛被放宽"
+    criterion: "当前为「仅参考」模式"
+    severity: info
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [config]
+    hoberman: []
+    fixture: tests/fixtures/SC/SC-004
+  - code: SC-005
+    group: SC
+    title: "分数比上版下降"
+    criterion: "与上一版本 Scorecard 比较"
+    severity: warn
+    auto: true
+    phase: 1
+    enabled: true
+    needs: [scorecard]
+    hoberman: []
+    fixture: tests/fixtures/SC/SC-005

@@ -1,0 +1,206 @@
+# 默认企业命名与类型规范包（CM-001/003/004/007/008/009 的判据来源）
+#
+# 为什么必须有它：CM-003「命名不符规范包」、CM-004「拼音缩写或无意义名」、
+# CM-007「类型不在企业允许清单」的判据**全部来自规范包**，没有默认包这三条
+# 既无法实现也无法测（路线图 §5 已把它列为 M2 前置）。
+#
+# 企业可整包替换：把本文件复制到模型工程里改，model.yaml 的 naming_pack 指向它。
+# 替换后 CM- 组的判定随之变化 —— 这正是「规范包可配」的意思，不是硬编码。
+version: 1
+
+# ---- CM-001 名称合法性 ----
+identifier:
+  # 一期从严：只允许 ASCII 标识符。放宽中文会把 CM-001 变成空判据，
+  # 且五方言 DDL 的引号规则各不相同（实测 postgres/oracle 加双引号、mysql 加反引号）
+  allow_non_ascii: false
+  allow_space: false
+  allow_hyphen: false
+  # 允许下划线开头/结尾：否（_tmp、tmp_ 多半是遗留垃圾）
+  allow_leading_underscore: false
+  # 保留字：命中即 CM-001（取 PG/MySQL/Oracle 三方言交集里最常撞的一批）
+  reserved_words:
+    - order
+    - group
+    - user
+    - table
+    - column
+    - select
+    - from
+    - where
+    - index
+    - key
+    - primary
+    - foreign
+    - references
+    - default
+    - check
+    - constraint
+    - null
+    - not
+    - and
+    - or
+    - date
+    - time
+    - timestamp
+    - number
+    - level
+    - comment
+    - desc
+    - asc
+
+# ---- CM-002 名称长度 ----
+# 取最严方言：PG 63 / MySQL 64 / Oracle 128 → 63
+max_identifier_chars: 63
+
+# ---- CM-003 命名风格 ----
+naming:
+  # 大小写风格：snake_case（一期唯一支持；camelCase/PascalCase 需要时再扩）
+  case_style: snake_case
+  # 表名按 kind 要求前缀；未列出的 kind 不检查前缀
+  # 注意：一期只做 3NF（D29），fact/dimension/hub/lnk/sat 的前缀为二期占位
+  table_prefix_by_kind:
+    entity: ""            # 3NF 实体不强制前缀（企业可自行加 t_/tb_）
+    code: "code_"         # 码表
+    fact: "fct_"
+    dimension: "dim_"
+    hub: "hub_"
+    link: "lnk_"
+    satellite: "sat_"
+  # 表名单复数：**默认 none（不检查）**。
+  # 为何不默认 singular：它与 CM-001 的保留字规则直接冲突 —— `order` / `group` / `user`
+  # 都是保留字，正确写法恰恰是复数 `orders` / `groups` / `users`，开 singular 会把这些全报错。
+  # 企业若确有单数约定，自己改成 singular 并同时从 reserved_words 里除名。
+  table_plural: none
+  # 判据是「以 s 结尾且去掉 s 后仍是合法词形」——只做保守提示，不猜词形
+  # 列名禁止的前缀（与表名重复的冗余前缀）
+  column_forbidden_prefixes:
+    - col_
+    - fld_
+    - f_
+
+# ---- CM-004 无意义名黑名单 ----
+blacklist:
+  # 精确命中（不区分大小写）
+  exact:
+    - tmp
+    - temp
+    - test
+    - demo
+    - sample
+    - bak
+    - backup
+    - copy
+    - new
+    - old
+    - a
+    - b
+    - c
+    - a1
+    - a2
+    - t1
+    - t2
+    - xxx
+    - foo
+    - bar
+    - aaa
+    - "111"
+    - untitled
+    - 未命名
+    - 测试
+    - 临时
+  # 正则命中：**默认为空**。
+  # 为何不内置「纯拼音首字母」正则（如 `^[bpmfdtnlgkhjqxrzcsyw]{2,6}$`）：它会把 `qty`、`sku`
+  # 这类正常英文缩写全部误报，而 spec §5 明令**禁止启发式猜测**（宁可 unknown 不误报）。
+  # 机制保留（企业可自己加），但默认不开 —— 黑名单只靠下面的 exact 清单。
+  patterns: []
+  # 白名单：命中 patterns 但这些是合法缩写，不报（patterns 为空时本段不生效，保留供企业配正则后用）
+  pattern_whitelist:
+    - id
+    - no
+    - fk
+    - pk
+    - db
+    - etl
+    - sla
+    - cde
+    - kpi
+    - sku
+    - url
+    - api
+    - json
+    - uuid
+    - crm
+    - oms
+    - mdm
+  # 纯数字名 / 数字结尾的序号名（table1、t_2）
+  forbid_numeric_suffix: true
+
+# ---- CM-009 表名与主题域一致 ----
+domain:
+  # domain → 期望前缀；表在该 domain 下但前缀属别的 domain 时告警
+  # 默认空 = 不检查（企业按自己的主题域命名约定填）
+  prefix_by_domain: {}
+
+# ---- CM-007 类型允许清单 ----
+types:
+  # 允许的类型名（小写、不含参数）。空列表 = 不检查
+  allowed:
+    # 整数
+    - smallint
+    - int
+    - integer
+    - bigint
+    - tinyint
+    - serial
+    - bigserial
+    # 精确数值
+    - numeric
+    - decimal
+    # 浮点（**禁止用于金额**，见 forbidden_usage）
+    - real
+    - float
+    - double
+    # 字符
+    - char
+    - varchar
+    - character
+    - nvarchar
+    - text
+    - clob
+    # 二进制
+    - bytea
+    - blob
+    - varbinary
+    # 时间
+    - date
+    - time
+    - timestamp
+    - timestamptz
+    - datetime
+    - interval
+    # 其它
+    - boolean
+    - bool
+    - uuid
+    - json
+    - jsonb
+    - xml
+  # 禁用组合：类型 × 语义线索（列名/definition/unit 命中线索即用该类型 → error）
+  forbidden_usage:
+    - type: [float, double, real]
+      when_name_matches: "amount|price|fee|cost|money|total|balance|金额|单价|费用|余额"
+      message: "金额类字段禁用浮点类型（精度丢失），应用 decimal/numeric 并声明 precision"
+    - type: [text, clob]
+      when_name_matches: "code|status|type|flag|gender|category|编码|状态|类型"
+      message: "码值/枚举类字段禁用 text（无法约束值域），应用 varchar(n) + code_set"
+    - type: [varchar, character, nvarchar]
+      when_no_length: true
+      message: "变长字符类型应声明长度（无长度等同于 text，且各方言上限不同）"
+  # decimal/numeric 必须声明 precision（CM-008 也查，这里给企业开关）
+  require_decimal_precision: true
+
+# ---- CM-008 精度与标度 ----
+precision:
+  max_varchar_length: 4000      # 超过应改用 text/clob 并说明理由
+  max_decimal_precision: 38     # 各方言上限的最小公倍数
+  max_decimal_scale: 18

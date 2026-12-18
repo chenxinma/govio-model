@@ -1,0 +1,32 @@
+{
+  // 类型检查配置（M1）。
+  //
+  // 注意：本项目**不用 tsc 产出 JS** —— Node 24 原生剥离类型直接跑 .ts。
+  // 所以 tsc 在这里只有一个职责：**类型检查**（noEmit）。
+  // 这也意味着代码必须只用「可擦除语法」：禁 enum / namespace / 参数属性 / 
+  // import = require，否则 Node 跑不起来 —— erasableSyntaxOnly 把这条钉死。
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "types": ["node"],
+
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "exactOptionalPropertyTypes": true,
+
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "forceConsistentCasingInFileNames": true,
+
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*.ts", "scripts/**/*.ts"],
+  "exclude": ["node_modules", "dist", "dist-server", "tests"]
+}

@@ -1,0 +1,1 @@
+layer,kind,domain,owner,steward,custodian,system_of_record,source,retention,update_frequency,lifecycle_state

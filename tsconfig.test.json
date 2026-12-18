@@ -1,0 +1,17 @@
+{
+  // 测试专用类型检查配置。
+  //
+  // 与 tsconfig.json 的唯一差别：关掉 noUncheckedIndexedAccess。
+  // 理由：测试代码的本职就是「断言结构存在」——`r.json!.schemas![0].tables![0]`
+  // 这类链式索引一旦结构不对，运行期会直接抛，测试自然失败；再让编译器逐处
+  // 要求 `!` 只是噪音（实测 38 处），不增加任何安全性。
+  //
+  // **src/ 与 scripts/ 仍走最严配置**：同一个 flag 在那边抓到了 3 个真隐患
+  // （argv[i+1]、正则捕获组 m[1]、fresh.database 可能 undefined）。
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": false
+  },
+  "include": ["tests/**/*.ts"],
+  "exclude": ["node_modules"]
+}

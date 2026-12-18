@@ -1,0 +1,9 @@
+Table "a" {
+  "id" BIGINT [pk]
+}
+
+Table "b" {
+  "a_id" BIGINT
+}
+
+Ref:"a"."id" ?<? "b"."a_id"

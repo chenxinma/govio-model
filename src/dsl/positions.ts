@@ -1,0 +1,144 @@
+/**
+ * 位置索引（F7）。
+ *
+ * 契约事实（M1 实测 @dbml/core 13.1.1）：
+ *   - **JSON 导出**（`ModelExporter.export(db,'json')`）里 `table.token` / `field.token` **全是 null**，
+ *     只有 metadata 条目自带 token；
+ *   - **database 对象**上 `schema.token` / `table.token` / `field.token` / `ref.token` 齐全，
+ *     形状 `{start:{offset,line,column}, end:{...}, filepath:{root,segments}}`。
+ *
+ * 为什么这件事要紧：一期最值钱的一批检查是**缺失型**的（GL-002 缺定义、GV-001 缺 owner、
+ * DQ-001 列无质量规则、GV-010 缺保留期……）。缺失就意味着**没有 metadata 条目**，
+ * 也就没有 token 可借 —— 若只依赖 JSON 导出，这些 finding 全都定位不到行列，
+ * A5（诊断钉到节点）与 A7（`path:line:code:message` PR 行内评论）直接失效。
+ *
+ * 因此模型表示分两份，来自同一次 parse：
+ *   · **model JSON**（`parse.ts` 的 ModelJson）—— 可序列化、确定性、可缓存，作为规则引擎的输入
+ *   · **PositionIndex**（本模块）—— 从 database 对象抽出的定位旁路，只读、不可序列化
+ */
+import { toRelativePath } from "./parse.ts";
+import type { DbmlFilepath } from "./parse.ts";
+
+export interface Position {
+  path: string;
+  line: number;
+  column: number;
+  endLine?: number;
+  endColumn?: number;
+}
+
+interface RawToken {
+  start?: { offset?: number; line?: number; column?: number };
+  end?: { offset?: number; line?: number; column?: number };
+  filepath?: DbmlFilepath;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null;
+}
+
+function toPosition(token: unknown, fallbackPath: string): Position | undefined {
+  if (!isRecord(token)) return undefined;
+  const start = isRecord(token.start) ? token.start : undefined;
+  if (!start || typeof start.line !== "number") return undefined;
+  const end = isRecord(token.end) ? token.end : undefined;
+  return {
+    path: toRelativePath(token.filepath as DbmlFilepath | undefined, fallbackPath),
+    line: start.line,
+    column: typeof start.column === "number" ? start.column : 1,
+    ...(end && typeof end.line === "number" ? { endLine: end.line } : {}),
+    ...(end && typeof end.column === "number" ? { endColumn: end.column } : {}),
+  };
+}
+
+/** 表内字段的位置索引：字段名 → Position */
+export type FieldPositions = ReadonlyMap<string, Position>;
+
+export interface PositionIndex {
+  /** 表名 → 位置（表名在单 schema 工程内唯一；跨 schema 用 `schema.table`） */
+  table(name: string): Position | undefined;
+  /** 表名 → 该表全部字段的位置 */
+  fields(table: string): FieldPositions | undefined;
+  /** 便捷：直接取某字段位置 */
+  field(table: string, field: string): Position | undefined;
+  /** ref 的位置（按解析顺序的序号；DBML 的 ref 无名，只能用序号 + endpoints 认） */
+  ref(index: number): Position | undefined;
+  /** schema 级位置（工程级 finding 的兜底定位） */
+  schema(index?: number): Position | undefined;
+  /** 全部表名（已排序，确定性纪律） */
+  tableNames(): string[];
+  /** ref 总数 */
+  refCount(): number;
+  /** 找不到精确位置时的兜底（文件级 finding 用） */
+  fallback(path: string): Position;
+}
+
+/**
+ * 从 database 对象抽位置索引。
+ *
+ * **只读**：不改 database，也不持有它的引用之外的东西（抽出的是纯数据），
+ * 因此索引可以自由缓存、传递，不受 database 可变性影响。
+ */
+export function buildPositions(database: unknown, fallbackPath = "<unknown>"): PositionIndex {
+  const tables = new Map<string, Position>();
+  const fieldsByTable = new Map<string, Map<string, Position>>();
+  const refs: Position[] = [];
+  const schemas: Position[] = [];
+
+  if (isRecord(database) && Array.isArray(database.schemas)) {
+    database.schemas.forEach((rawSchema: unknown, si: number) => {
+      if (!isRecord(rawSchema)) return;
+      const sPos = toPosition(rawSchema.token, fallbackPath);
+      if (sPos) schemas.push(sPos);
+
+      const schemaName = typeof rawSchema.name === "string" && rawSchema.name ? rawSchema.name : undefined;
+
+      if (Array.isArray(rawSchema.tables)) {
+        for (const rawTable of rawSchema.tables) {
+          if (!isRecord(rawTable)) continue;
+          const name = typeof rawTable.name === "string" ? rawTable.name : undefined;
+          if (!name) continue;
+          const tPos = toPosition(rawTable.token, sPos?.path ?? fallbackPath) ?? sPos;
+          if (tPos) {
+            tables.set(name, tPos);
+            if (schemaName && schemaName !== "public") tables.set(`${schemaName}.${name}`, tPos);
+          }
+
+          const fMap = new Map<string, Position>();
+          if (Array.isArray(rawTable.fields)) {
+            for (const rawField of rawTable.fields) {
+              if (!isRecord(rawField)) continue;
+              const fname = typeof rawField.name === "string" ? rawField.name : undefined;
+              if (!fname) continue;
+              const fPos = toPosition(rawField.token, tPos?.path ?? fallbackPath) ?? tPos;
+              if (fPos) fMap.set(fname, fPos);
+            }
+          }
+          fieldsByTable.set(name, fMap);
+          if (schemaName && schemaName !== "public") fieldsByTable.set(`${schemaName}.${name}`, fMap);
+        }
+      }
+
+      if (Array.isArray(rawSchema.refs)) {
+        for (const rawRef of rawSchema.refs) {
+          const rPos = isRecord(rawRef) ? toPosition(rawRef.token, sPos?.path ?? fallbackPath) ?? sPos : undefined;
+          if (rPos) refs.push(rPos);
+        }
+      }
+      void si;
+    });
+  }
+
+  const sortedNames = [...tables.keys()].filter((n) => !n.includes(".")).sort();
+
+  return {
+    table: (name) => tables.get(name),
+    fields: (table) => fieldsByTable.get(table),
+    field: (table, field) => fieldsByTable.get(table)?.get(field),
+    ref: (i) => refs[i],
+    schema: (i = 0) => schemas[i],
+    tableNames: () => sortedNames,
+    refCount: () => refs.length,
+    fallback: (path) => ({ path, line: 1, column: 1 }),
+  };
+}

@@ -1,0 +1,45 @@
+// 主题域：product（商品）
+// 注意：`use * from` 不传递（M1 实测 F6）—— 本文件不引用外部表，故无需 import
+Table product_category [
+  layer: "source",
+  kind: "entity",
+  domain: "product",
+  owner: "王五",
+  steward: "赵六",
+  custodian: "DBA 组",
+  system_of_record: "mdm_prod.public.product_category",
+  source: "mdm_prod.public.product_category",
+  lifecycle_state: "draft"
+] {
+  id bigint [pk, increment, definition: "品类代理主键"]
+  code varchar(20) [not null, unique, definition: "品类编码", term_id: "T_CAT_CODE"]
+  name varchar(100) [not null, definition: "品类名称", term_id: "T_CAT_NAME"]
+  parent_id bigint [definition: "上级品类（自引用，未声明层级 → N3-008 反例）"]
+
+  Note: '商品品类（自引用层级）'
+}
+
+Table product [
+  layer: "source",
+  kind: "entity",
+  domain: "product",
+  owner: "王五",
+  steward: "赵六",
+  custodian: "DBA 组",
+  system_of_record: "mdm_prod.public.product",
+  source: "mdm_prod.public.product",
+  update_frequency: "每日",
+  lifecycle_state: "draft"
+] {
+  id bigint [pk, increment, definition: "商品代理主键"]
+  sku varchar(32) [not null, unique, cde: true, definition: "商品 SKU：全局唯一", term_id: "T_SKU", dq_rules: "[{\"type\":\"unique\"}]"]
+  name varchar(200) [not null, definition: "商品名称", term_id: "T_PRODUCT_NAME"]
+  category_id bigint [not null, definition: "所属品类"]
+  unit varchar(10) [definition: "计量单位", unit: "件"]
+  list_price decimal(18,2) [definition: "标价（含税）", term_id: "T_LIST_PRICE", unit: "CNY"]
+  is_active boolean [not null, default: true, definition: "是否在售"]
+
+  Note: '商品主数据（贴源 3NF）'
+}
+
+Ref: product_category.id < product.category_id

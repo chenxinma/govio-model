@@ -1,0 +1,40 @@
+{
+  "name": "govio-model",
+  "version": "0.1.0",
+  "description": "数据建模的治理合约层：DBML v2 + 语义/治理 metadata 为真源，产出可校验的设计说明书与多方言 DDL",
+  "keywords": [
+    "data-governance",
+    "data-modeling",
+    "dbml",
+    "3nf",
+    "ddl",
+    "lint"
+  ],
+  "author": "chenxin.ma <chenxin.ma@qq.com>",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.mjs\" \"tests/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
+    "verify": "npm run verify:catalog && npm run verify:types && npm run verify:a6 && npm run verify:dsl && npm run verify:semantics && npm run verify:project && npm run verify:determinism",
+    "verify:catalog": "node scripts/check-docs.cjs",
+    "verify:types": "npm run typecheck",
+    "verify:project": "node --test \"tests/project/manifest.test.ts\"",
+    "verify:a6": "node --test \"tests/contracts/dbml-core.test.mjs\"",
+    "verify:dsl": "node --test \"tests/dsl/dsl.test.ts\" \"tests/dsl/metadata.test.ts\"",
+    "verify:semantics": "node --test \"tests/semantics/checks.test.ts\" \"tests/semantics/engine.test.ts\"",
+    "verify:determinism": "node scripts/verify-determinism.ts",
+    "golden:update": "node scripts/golden-update.mjs",
+    "probe:shapes": "node scripts/probe-shapes.mjs",
+    "probe:m1": "node scripts/probe-m1.mjs",
+    "gen:checks": "node scripts/gen-checks.mjs"
+  },
+  "dependencies": {
+    "@dbml/core": "13.1.1",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "5.9.3"
+  }
+}

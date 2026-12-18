@@ -1,0 +1,266 @@
+{
+  "layer": {
+    "value": "source",
+    "type": "string",
+    "token": {
+      "start": {
+        "offset": 196,
+        "line": 7,
+        "column": 3
+      },
+      "end": {
+        "offset": 211,
+        "line": 7,
+        "column": 18
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  },
+  "kind": {
+    "value": "entity",
+    "type": "string",
+    "token": {
+      "start": {
+        "offset": 215,
+        "line": 8,
+        "column": 3
+      },
+      "end": {
+        "offset": 229,
+        "line": 8,
+        "column": 17
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  },
+  "domain": {
+    "value": "crm",
+    "type": "string",
+    "token": {
+      "start": {
+        "offset": 233,
+        "line": 9,
+        "column": 3
+      },
+      "end": {
+        "offset": 246,
+        "line": 9,
+        "column": 16
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  },
+  "owner": {
+    "value": "张三",
+    "type": "string",
+    "token": {
+      "start": {
+        "offset": 250,
+        "line": 10,
+        "column": 3
+      },
+      "end": {
+        "offset": 261,
+        "line": 10,
+        "column": 14
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  },
+  "steward": {
+    "value": "李四",
+    "type": "string",
+    "token": {
+      "start": {
+        "offset": 265,
+        "line": 11,
+        "column": 3
+      },
+      "end": {
+        "offset": 278,
+        "line": 11,
+        "column": 16
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  },
+  "custodian": {
+    "value": "DBA 组",
+    "type": "string",
+    "token": {
+      "start": {
+        "offset": 282,
+        "line": 12,
+        "column": 3
+      },
+      "end": {
+        "offset": 300,
+        "line": 12,
+        "column": 21
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  },
+  "system_of_record": {
+    "value": "crm.customer",
+    "type": "string",
+    "token": {
+      "start": {
+        "offset": 304,
+        "line": 13,
+        "column": 3
+      },
+      "end": {
+        "offset": 336,
+        "line": 13,
+        "column": 35
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  },
+  "source": {
+    "value": "crm_prod.public.customer",
+    "type": "string",
+    "token": {
+      "start": {
+        "offset": 340,
+        "line": 14,
+        "column": 3
+      },
+      "end": {
+        "offset": 374,
+        "line": 14,
+        "column": 37
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  },
+  "retention": {
+    "value": "长期保留",
+    "type": "string",
+    "token": {
+      "start": {
+        "offset": 378,
+        "line": 15,
+        "column": 3
+      },
+      "end": {
+        "offset": 395,
+        "line": 15,
+        "column": 20
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  },
+  "update_frequency": {
+    "value": "实时",
+    "type": "string",
+    "token": {
+      "start": {
+        "offset": 399,
+        "line": 16,
+        "column": 3
+      },
+      "end": {
+        "offset": 421,
+        "line": 16,
+        "column": 25
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  },
+  "lifecycle_state": {
+    "value": "draft",
+    "type": "string",
+    "token": {
+      "start": {
+        "offset": 425,
+        "line": 17,
+        "column": 3
+      },
+      "end": {
+        "offset": 449,
+        "line": 17,
+        "column": 27
+      },
+      "filepath": {
+        "root": "/",
+        "segments": [
+          "models",
+          "crm",
+          "source.dbml"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+// 样例工程入口：三个主题域各一个文件
+//
+// 契约事实（M1 实测，A6-5 + M1 探针）：
+//   · `use * from` **不传递** —— 每个文件只能看见自己直接 import 的表；
+//     跨文件 ref 时，引用方必须自己 import 被引用方的文件，否则报
+//     "Table 'x' does not exist in Schema 'public'"
+//   · 同一文件被多处 import **不会重复建表**（三主题域 → 3 张表，不是 4 张）
+//   · Project 块**不能带自定义属性**（code 3006）→ 项目级键在 model.yaml
+use * from './crm.dbml'
+use * from './order.dbml'
+use * from './product.dbml'
+
+Project sample {
+  Note: '''
+  三主题域 3NF 贴源样例。
+  用途：M1 多文件解析出口判据 · M2 规则夹具基座 · 说明书/画布 demo 语料。
+  项目级治理属性见 model.yaml（DBML 的 Project 块不接受自定义属性）。
+  '''
+}

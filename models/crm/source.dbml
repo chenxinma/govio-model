@@ -1,0 +1,73 @@
+// 样例模型工程 · CRM 贴源层（3NF）
+// 用途：A6 契约测试输入 · 确定性 harness 输入 · 说明书/画布 demo 语料
+// 约定：本文件为真源，字节稳定（M1 起过 prettier 规范化），Git 可 diff
+// 范式：一期只做 3NF（D29）；Star/Vault 键位保留在 schema 但本文件不使用
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  owner: "张三",
+  steward: "李四",
+  custodian: "DBA 组",
+  system_of_record: "crm.customer",
+  source: "crm_prod.public.customer",
+  retention: "长期保留",
+  update_frequency: "实时",
+  lifecycle_state: "draft"
+] {
+  id bigint [pk, increment]
+  code varchar(32) [not null, unique, cde: true, definition: "客户编码：全局唯一，来源 CRM", term_id: "T_CUST_CODE", synonyms: "客户号,客户编号", dq_rules: "[{\"type\":\"unique\"},{\"type\":\"not_null\"}]"]
+  name varchar(200) [not null, definition: "客户名称", term_id: "T_CUST_NAME"]
+  status varchar(20) [not null, default: 'active', definition: "客户状态", code_set: "CS_CUST_STATUS"]
+  id_card varchar(32) [definition: "身份证号", sensitivity: "个人信息", retention: "脱敏后保留 5 年"]
+  region_code varchar(10) [definition: "所属大区编码", term_id: "T_REGION"]
+  created_at timestamp [not null, definition: "创建时间"]
+
+  Note: '客户主数据（贴源 3NF）'
+}
+
+Table orders [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  owner: "张三",
+  steward: "王五",
+  custodian: "DBA 组",
+  system_of_record: "crm.orders",
+  source: "crm_prod.public.orders",
+  business_process: "P_ORDER_CREATE",
+  update_frequency: "实时",
+  lifecycle_state: "draft"
+] {
+  order_id bigint [pk, increment]
+  customer_id bigint [not null, ref: > customer.id, definition: "下单客户", term_id: "T_CUST_CODE"]
+  order_no varchar(32) [not null, unique, definition: "订单号", cde: true]
+  amount decimal(18,2) [not null, definition: "订单金额（含税）", term_id: "T_ORDER_AMOUNT"]
+  status varchar(20) [not null, default: 'new', definition: "订单状态", code_set: "CS_ORDER_STATUS"]
+  ordered_at timestamp [not null, definition: "下单时间"]
+
+  Note: '订单主数据（贴源 3NF）'
+}
+
+Table order_line [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  owner: "张三",
+  steward: "王五",
+  custodian: "DBA 组",
+  system_of_record: "crm.order_line",
+  source: "crm_prod.public.order_line",
+  dependencies: "product_id>product_name+unit_price",
+  lifecycle_state: "draft"
+] {
+  line_id bigint [pk, increment]
+  order_id bigint [not null, ref: > orders.order_id, definition: "所属订单"]
+  product_id bigint [not null, definition: "商品 ID", term_id: "T_PRODUCT"]
+  product_name varchar(200) [definition: "商品名称（冗余，由 product_id 决定）"]
+  unit_price decimal(18,2) [not null, definition: "成交单价"]
+  qty int [not null, definition: "数量"]
+
+  Note: '订单明细（贴源 3NF，含一处传递依赖供 N3-003 判定）'
+}

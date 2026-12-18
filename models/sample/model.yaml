@@ -1,0 +1,27 @@
+# 三主题域样例工程（M1 出口判据：多文件 + 三主题域可 parse）
+#
+# 项目级键放这里，**不放 DBML**：实测 DBML 的 Project 块拒绝自定义属性
+# （code 3006 "A Project shouldn't have a setting list"），spec §4 原写
+# 「paradigm 位置 = 文件/Project」在 DBML 里写不出来 → 项目级键一律落 model.yaml。
+name: sample-3nf
+version: 0.1.0
+paradigm: 3nf                 # 一期只支持 3nf（D29）
+lifecycle_state: draft
+
+# 项目级治理属性（表级可覆盖；domain 级继承见 R14，M3 实现）
+owner: 张三                    # Data Owner（业务，Accountable，唯一）
+steward: 李四                  # Business Data Steward（Responsible）
+custodian: DBA 组              # Data Custodian（IT）
+system_of_record: crm_prod
+
+inputs:
+  entry: models/sample/main.dbml
+  materials: []               # T1–T4 到位后填 materials/*.csv
+  tds_source: null            # tds-source.yaml；null = 走 CSV adapter 或降 unknown
+
+checks: default               # 工程级覆盖写 models/sample/checks.yaml（D30）
+
+gate:
+  mode: strict                # strict | reference_only（后者须留痕，SC-004）
+  block_on: [error]
+  scorecard_thresholds: null  # 一期不启用（D17 修订）

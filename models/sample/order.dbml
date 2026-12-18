@@ -1,0 +1,63 @@
+// 主题域：order（订单）
+//
+// 本文件跨域引用 customer（crm）与 product（product）→ **必须自己 import 这两个文件**。
+// `use * from` 不传递（M1 实测 F6）：只靠 main.dbml import 它们是不够的，
+// 那样会报 "Table 'customer' does not exist in Schema 'public'"。
+use * from './crm.dbml'
+use * from './product.dbml'
+
+Table orders [
+  layer: "source",
+  kind: "entity",
+  domain: "order",
+  owner: "张三",
+  steward: "王五",
+  custodian: "DBA 组",
+  system_of_record: "oms_prod.public.orders",
+  source: "oms_prod.public.orders",
+  business_process: "P_ORDER_CREATE",
+  update_frequency: "实时",
+  freshness_sla: "5 分钟内",
+  retention: "保留 7 年",
+  lifecycle_state: "draft",
+  requirement_refs: "[\"REQ-2026-011\",\"REQ-2026-014\"]"
+] {
+  id bigint [pk, increment, definition: "订单代理主键"]
+  order_no varchar(32) [not null, unique, cde: true, definition: "订单号：对外唯一凭证号", term_id: "T_ORDER_NO", dq_rules: "[{\"type\":\"unique\"},{\"type\":\"not_null\"}]"]
+  customer_id bigint [not null, definition: "下单客户", term_id: "T_CUST_CODE"]
+  order_status varchar(20) [not null, default: 'new', definition: "订单状态", code_set: "CS_ORDER_STATUS", allowed_values: "new,paid,shipped,closed,cancelled"]
+  total_amount decimal(18,2) [not null, definition: "订单总金额（含税，由明细汇总）", term_id: "T_ORDER_AMOUNT", unit: "CNY", derived: "sum(order_line.amount)"]
+  ordered_at timestamp [not null, definition: "下单时间", timezone: "UTC"]
+  channel varchar(20) [definition: "下单渠道（未挂 code_set → GL-008 反例）"]
+
+  Note: '订单主数据（贴源 3NF）'
+}
+
+Table order_line [
+  layer: "source",
+  kind: "entity",
+  domain: "order",
+  owner: "张三",
+  steward: "王五",
+  custodian: "DBA 组",
+  system_of_record: "oms_prod.public.order_line",
+  source: "oms_prod.public.order_line",
+  business_process: "P_ORDER_CREATE",
+  lifecycle_state: "draft",
+  dependencies: "product_id>product_name+unit_price"
+] {
+  id bigint [pk, increment, definition: "订单明细代理主键"]
+  order_id bigint [not null, definition: "所属订单"]
+  product_id bigint [not null, definition: "商品", term_id: "T_SKU"]
+  product_name varchar(200) [definition: "商品名称（冗余，由 product_id 决定 → N3-003 传递依赖）", derived: "product_id → product.name"]
+  unit_price decimal(18,2) [not null, definition: "成交单价（含税）", unit: "CNY"]
+  qty int [not null, definition: "数量", unit: "件"]
+  amount decimal(18,2) [not null, definition: "行金额 = 单价 × 数量", derived: "unit_price * qty"]
+
+  Note: '订单明细（贴源 3NF，含一处传递依赖供 N3-003 判定）'
+}
+
+// 跨域关系：显式声明，基数一期留 unknown（D8；逆向得到的一律 unknown，人工确认后才升级）
+Ref: customer.id < orders.customer_id
+Ref: orders.id < order_line.order_id
+Ref: product.id < order_line.product_id [cardinality: "1:N", evidence: "graph:RELATES_TO", confidence: 0.91]
