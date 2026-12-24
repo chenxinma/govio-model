@@ -29,6 +29,12 @@ import { ALL_RULES, buildRegistry } from "./rules/index.ts";
 export interface CheckProjectOptions {
   /** model.yaml 路径 */
   manifestPath: string;
+  /**
+   * 注入已加载的 manifest（服务端 entry 归一场景：studio 把工程目录相对的 entry
+   * 改写成绝对路径后再传进来）。提供时跳过 loadManifest 与其加载期 findings
+   * （加载期 findings 由调用方自行呈报）。
+   */
+  manifest?: ModelManifest;
   /** 当前时机可用的输入；缺省 = 只跑 needs:[dsl]（编辑时防抖） */
   available?: readonly Needs[];
   /** 注入素材（Tier-1）；缺省 = 相关规则降 unknown */
@@ -40,6 +46,11 @@ export interface CheckProjectOptions {
   namingPackPath?: string;
   /** 工程级规则覆盖文件；缺省用 manifest.checks.file */
   checksOverridePath?: string;
+  /**
+   * 编辑器 draft 覆盖表（工程相对路径 → 未保存文本）。
+   * 命中的文件不读磁盘 —— 实时预览渲染的是 buffer（draft 模型，画布三栏用）。
+   */
+  drafts?: Readonly<Record<string, string>>;
 }
 
 export interface ProjectReport {
@@ -63,8 +74,10 @@ const DEFAULT_NAMING_PACK_PATH = fileURLToPath(new URL("../../config/naming.defa
 export function checkProject(opts: CheckProjectOptions): ProjectReport {
   const findings: Finding[] = [];
 
-  // 1) 工程清单
-  const loaded = loadManifest(opts.manifestPath);
+  // 1) 工程清单（注入优先：studio 服务端已加载并归一 entry）
+  const loaded = opts.manifest
+    ? { manifest: opts.manifest, findings: [] as Finding[], path: opts.manifestPath }
+    : loadManifest(opts.manifestPath);
   findings.push(...loaded.findings);
   if (!loaded.manifest) {
     return emptyReport(findings);
@@ -82,8 +95,8 @@ export function checkProject(opts: CheckProjectOptions): ProjectReport {
   const namingPack = packPath ? loadNamingPack(packPath) : loadNamingPack(DEFAULT_NAMING_PACK_PATH);
   findings.push(...namingPack.findings);
 
-  // 4) DSL 解析（闭包收集多文件）
-  const parsed = parseFromManifest(manifest);
+  // 4) DSL 解析（闭包收集多文件；drafts 覆盖磁盘）
+  const parsed = parseFromManifest(manifest, opts.drafts);
   findings.push(...parsed.findings);
   if (!parsed.ok || !parsed.database || !parsed.json) {
     return {
@@ -136,11 +149,12 @@ export function checkProject(opts: CheckProjectOptions): ProjectReport {
 }
 
 /** 按 manifest.inputs.entry 递归收集并解析（多文件工程靠 `use * from`，F6） */
-function parseFromManifest(manifest: ModelManifest): ParsedModel {
+function parseFromManifest(manifest: ModelManifest, drafts?: Readonly<Record<string, string>>): ParsedModel {
   const entry = manifest.inputs.entry;
+  const norm = (p: string): string => p.split("\\").join("/");
   let text: string;
   try {
-    text = readFileSync(entry, "utf8");
+    text = drafts?.[norm(entry)] ?? readFileSync(entry, "utf8");
   } catch {
     return {
       ok: false,
@@ -153,7 +167,7 @@ function parseFromManifest(manifest: ModelManifest): ParsedModel {
       sources: [],
     };
   }
-  const sources = collectSources(entry);
+  const sources = collectSources(entry, drafts);
   return parseModel(sources, entry);
 }
 

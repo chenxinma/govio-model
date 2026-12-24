@@ -1,0 +1,264 @@
+/**
+ * govio 模型工具（Agent 的写入半边，照 govio-map sourceTable 的 tool 形态）。
+ *
+ * 纪律（与画布 draft 模型咬合）：
+ *   · 工具**永不写盘**：渲染 → 校验（同一条 parse→规则链）→ 提案（proposal）→ 用户 Apply → draft。
+ *   · execute 里跑校验并把 error/warn findings 回给 Agent —— diags 回喂循环在 tool 层闭合，
+ *     Agent 看到违规自己改参数重试，而不是等用户 Apply 后才发现。
+ *   · metadata 键的权威在 §4 注册表（D24）：未知键直接拒；值类型走 validateMetadata。
+ *   · 「拿不到就省略，不得猜测」写进参数 description —— 三态纪律在 tool 层的体现：
+ *     缺键的规则降 unknown 进人工清单，而不是编一个值报假违规。
+ */
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { Type } from "typebox";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { defineTool } from "@earendil-works/pi-coding-agent";
+import { META_KEY_BY_NAME, validateMetadata } from "../src/dsl/metadata.ts";
+import {
+  findTableBlock, patchFieldMetadata, patchTableMetadata, removeTableBlock, renderTableBlock,
+  upsertRefLine, upsertTableBlock,
+  type FieldSpec, type RefSpec, type TableSpec,
+} from "../src/dsl/render.ts";
+import { resolveInProject, REPO_ROOT } from "./project.ts";
+import type { Project } from "./project.ts";
+import type { WSProposal } from "../shared/ws-protocol.ts";
+import type { WSCheckResult } from "../shared/ws-protocol.ts";
+
+export interface ToolDeps {
+  project: Project;
+  /** 服务端已知的最新 drafts（每次 check 更新）；提案以它为基底文本 */
+  getDrafts(): Record<string, string>;
+  runCheck(drafts: Record<string, string>): WSCheckResult;
+  pushProposal(proposal: WSProposal): void;
+}
+
+const MetaValue = Type.Union([Type.String(), Type.Number(), Type.Boolean()]);
+
+const FieldSchema = Type.Object({
+  name: Type.String({ description: "列名" }),
+  type: Type.String({ description: "类型原文，如 bigint / varchar(32) / decimal(18,2)" }),
+  pk: Type.Optional(Type.Boolean({ description: "主键" })),
+  increment: Type.Optional(Type.Boolean({ description: "自增" })),
+  notNull: Type.Optional(Type.Boolean({ description: "非空" })),
+  unique: Type.Optional(Type.Boolean({ description: "唯一" })),
+  metadata: Type.Optional(Type.Record(Type.String(), MetaValue, {
+    description: "§4 注册表治理键（definition / term_id / …）。拿不到的键**省略**，不得猜测",
+  })),
+});
+
+const TableSchema = Type.Object({
+  name: Type.String({ description: "表名" }),
+  metadata: Type.Optional(Type.Record(Type.String(), MetaValue, {
+    description: "表级治理键（layer / kind / domain / owner / …）。拿不到的键省略，不得猜测",
+  })),
+  fields: Type.Array(FieldSchema, { description: "字段定义（顺序 = 意图，渲染不重排）" }),
+  note: Type.Optional(Type.String({ description: "表级 Note" })),
+});
+
+const RefSchema = Type.Object({
+  from: Type.Object({ table: Type.String(), field: Type.String() }),
+  to: Type.Object({ table: Type.String(), field: Type.String() }),
+  relation: Type.Optional(Type.Union([
+    Type.Literal("-"), Type.Literal("<"), Type.Literal(">"), Type.Literal("<>"),
+  ], { description: "DBML 关系符，缺省 <（左一右多）" })),
+});
+
+const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
+
+function textResult(text: string) {
+  // AgentToolResult 要求 details 键存在（无结构化详情时给 undefined）
+  return { content: [{ type: "text" as const, text }], details: undefined };
+}
+
+/** 提案文本过同一条 parse→规则链；返回校验结果 + 回喂给 Agent 的 findings 摘要 */
+function validateAndCollect(deps: ToolDeps, file: string, newText: string): {
+  result: WSCheckResult;
+  proposalFindings: WSProposal["findings"]; 
+} {
+  const result = deps.runCheck({ ...deps.getDrafts(), [file]: newText });
+  const proposalFindings = result.findings
+    .filter((f) => f.severity === "error" || f.severity === "warn")
+    .slice(0, 10)
+    .map((f) => ({ code: f.code, severity: f.severity, message: f.message, line: f.line }));
+  return { result, proposalFindings };
+}
+
+function findingsBlock(proposalFindings: WSProposal["findings"], ok: boolean): string {
+  const lines: string[] = [];
+  if (!ok) lines.push("parse 失败（提案文本有语法错，先修再重提）");
+  if (proposalFindings.length === 0) lines.push("校验：无 error/warn findings");
+  else {
+    lines.push("校验 findings（用户 Apply 前可见；error 会阻塞定稿）：");
+    for (const f of proposalFindings) lines.push(`  ${f.severity.toUpperCase()} ${f.code}${f.line !== undefined ? `:${f.line}` : ""} ${f.message}`);
+  }
+  return lines.join("\n");
+}
+
+export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
+  const baseText = (file: string): string => {
+    const draft = deps.getDrafts()[file];
+    if (draft !== undefined) return draft;
+    return readFileSync(resolve(REPO_ROOT, file), "utf8");
+  };
+
+  const upsertTable = defineTool({
+    name: "govio_upsert_table",
+    label: "Govio Upsert Table",
+    description:
+      "创建或替换模型工程里的一张表（渲染为规范 DBML 块后 upsert 进目标文件）。" +
+      "**只产出提案等用户确认，不写盘**。提案文本当场过 parse→规则链校验，error/warn findings 随结果回给你——有违规就改参数重试。" +
+      "metadata 键必须来自 §4 注册表；拿不到的键省略，不得猜测。" +
+      "字段顺序 = 你的意图，渲染器不重排；metadata 键序由渲染器确定化。",
+    promptGuidelines: [
+      "改模型一律用 govio_* 工具，不要直接用 edit/write/bash 改 .dbml 文件（draft 模型：用户 Save 是唯一写盘路径）",
+      "工具返回的校验 findings 里有 error 时，先修参数再重提提案",
+    ],
+    parameters: Type.Object({
+      file: Type.Optional(Type.String({ description: "目标文件（工程相对路径，如 models/sample/crm.dbml）；缺省 = manifest entry" })),
+      table: TableSchema,
+      refs: Type.Optional(Type.Array(RefSchema, { description: "随表一起 upsert 的 Ref 行（已存在同形则跳过）" })),
+    }),
+    execute: async (_toolCallId, params) => {
+      const file = params.file ?? deps.project.entry;
+      const guard = resolveInProject(deps.project, file);
+      if (!guard) return textResult(`目标文件越出工程目录，拒绝：${file}`);
+      let base: string;
+      try {
+        base = baseText(file);
+      } catch (e) {
+        return textResult(`目标文件读不到：${file}（${e instanceof Error ? e.message : String(e)}）`);
+      }
+      const spec = params.table as TableSpec;
+      let text = upsertTableBlock(base, spec).text;
+      for (const ref of params.refs ?? []) text = upsertRefLine(text, ref as RefSpec).text;
+
+      const { result, proposalFindings } = validateAndCollect(deps, file, text);
+      const created = findTableBlock(base, spec.name) === null;
+      deps.pushProposal({
+        id: randomUUID(),
+        tool: "govio_upsert_table",
+        path: file,
+        baseHash: sha256(base),
+        newText: text,
+        block: renderTableBlock(spec),
+        findings: proposalFindings,
+        summary: `${created ? "新建" : "替换"}表 ${spec.name}（${spec.fields.length} 字段）→ ${file}${result.ok ? "" : " · parse 失败"}`,
+      });
+      return textResult([
+        `提案已生成（等用户 Apply，未写盘）：${created ? "新建" : "替换"}表 ${spec.name}（${spec.fields.length} 字段）→ ${file}`,
+        findingsBlock(proposalFindings, result.ok),
+      ].join("\n"));
+    },
+  });
+
+  const setMetadata = defineTool({
+    name: "govio_set_metadata",
+    label: "Govio Set Metadata",
+    description:
+      "给表或字段写一个 §4 注册表治理键（definition / term_id / owner / …）。" +
+      "**只产出提案等用户确认，不写盘**；提案当场过 parse→规则链校验。" +
+      "未知键拒绝并列出可用键；值类型不符拒绝（validateMetadata 同一条校验）。",
+    parameters: Type.Object({
+      file: Type.Optional(Type.String({ description: "目标文件（工程相对路径）；缺省 = manifest entry" })),
+      target: Type.Union([Type.Literal("table"), Type.Literal("field")], { description: "写表级还是字段级" }),
+      table: Type.String({ description: "表名" }),
+      field: Type.Optional(Type.String({ description: "字段名（target=field 时必填）" })),
+      key: Type.String({ description: "§4 注册表键名" }),
+      value: MetaValue,
+    }),
+    execute: async (_toolCallId, params) => {
+      const file = params.file ?? deps.project.entry;
+      const guard = resolveInProject(deps.project, file);
+      if (!guard) return textResult(`目标文件越出工程目录，拒绝：${file}`);
+      const def = META_KEY_BY_NAME.get(params.key);
+      if (!def) {
+        const known = [...META_KEY_BY_NAME.keys()].slice(0, 40).join(", ");
+        return textResult(`键 ${params.key} 不在 §4 注册表里。可用键（节选）：${known}`);
+      }
+      const target = params.target as "table" | "field";
+      const metaCheck = validateMetadata({
+        path: file, line: 1, column: 1,
+        metadata: { [params.key]: { value: params.value as string | number | boolean, type: typeof params.value === "string" ? "string" : typeof params.value === "number" ? "number" : "bool" } },
+        target,
+        subject: target === "table" ? `表 ${params.table}` : `字段 ${params.table}.${params.field ?? "?"}`,
+      });
+      const metaErrors = metaCheck.filter((f) => f.severity === "error");
+      if (metaErrors.length > 0)
+        return textResult(`值/类型校验不通过：\n${metaErrors.map((f) => `  ${f.code} ${f.message}`).join("\n")}`);
+
+      let base: string;
+      try {
+        base = baseText(file);
+      } catch (e) {
+        return textResult(`目标文件读不到：${file}（${e instanceof Error ? e.message : String(e)}）`);
+      }
+      const patched = target === "table"
+        ? patchTableMetadata(base, params.table, params.key, params.value as string | number | boolean)
+        : patchFieldMetadata(base, params.table, params.field ?? "", params.key, params.value as string | number | boolean);
+      if (!patched.ok) return textResult(patched.error ?? "patch 失败");
+
+      const { result, proposalFindings } = validateAndCollect(deps, file, patched.text);
+      const line = patched.text.split("\n").find((l) => l.includes(`${params.key}:`)) ?? "";
+      deps.pushProposal({
+        id: randomUUID(),
+        tool: "govio_set_metadata",
+        path: file,
+        baseHash: sha256(base),
+        newText: patched.text,
+        block: line.trim(),
+        findings: proposalFindings,
+        summary: `${params.table}${params.field ? `.${params.field}` : ""} 写 ${params.key} → ${file}`,
+      });
+      return textResult([
+        `提案已生成（等用户 Apply，未写盘）：${params.table}${params.field ? `.${params.field}` : ""} ← ${params.key}`,
+        findingsBlock(proposalFindings, result.ok),
+      ].join("\n"));
+    },
+  });
+
+  const removeTable = defineTool({
+    name: "govio_remove_table",
+    label: "Govio Remove Table",
+    description:
+      "从模型工程删除一张表块，并顺带删除提及该表的 Ref 行。**只产出提案等用户确认，不写盘**；" +
+      "提案当场过 parse→规则链校验（残留 ref 会报出来，据此补 refs 或改表名）。",
+    parameters: Type.Object({
+      file: Type.Optional(Type.String({ description: "目标文件（工程相对路径）；缺省 = manifest entry" })),
+      table: Type.String({ description: "要删除的表名" }),
+    }),
+    execute: async (_toolCallId, params) => {
+      const file = params.file ?? deps.project.entry;
+      const guard = resolveInProject(deps.project, file);
+      if (!guard) return textResult(`目标文件越出工程目录，拒绝：${file}`);
+      let base: string;
+      try {
+        base = baseText(file);
+      } catch (e) {
+        return textResult(`目标文件读不到：${file}（${e instanceof Error ? e.message : String(e)}）`);
+      }
+      const removed = removeTableBlock(base, params.table);
+      if (!removed.removed) return textResult(`Table ${params.table} 不存在于 ${file}，拒绝`);
+      const { result, proposalFindings } = validateAndCollect(deps, file, removed.text);
+      deps.pushProposal({
+        id: randomUUID(),
+        tool: "govio_remove_table",
+        path: file,
+        baseHash: sha256(base),
+        newText: removed.text,
+        block: `（删除表 ${params.table}；顺带删 ${removed.refsRemoved} 行 Ref）`,
+        findings: proposalFindings,
+        summary: `删除表 ${params.table} → ${file}${removed.refsRemoved > 0 ? `（含 ${removed.refsRemoved} 行 Ref）` : ""}`,
+      });
+      return textResult([
+        `提案已生成（等用户 Apply，未写盘）：删除表 ${params.table}${removed.refsRemoved > 0 ? `（含 ${removed.refsRemoved} 行 Ref）` : ""} → ${file}`,
+        findingsBlock(proposalFindings, result.ok),
+      ].join("\n"));
+    },
+  });
+
+  return [upsertTable, setMetadata, removeTable];
+}
+
+export type { FieldSpec, RefSpec, TableSpec };

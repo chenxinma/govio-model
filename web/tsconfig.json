@@ -1,0 +1,22 @@
+{
+  // web/ 前端类型检查（不产出 JS —— vite build 负责打包）。
+  // include 含 ../shared：ws 协议契约是双端单一来源，web 从这里 import type；
+  // shared 又 type-import 了 ../src/dsl/*，所以 tsc 会连带检查那两个纯类型文件
+  // （node:fs 的解析依赖 @types/node）。
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noFallthroughCasesInSwitch": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "forceConsistentCasingInFileNames": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["src", "../shared"]
+}

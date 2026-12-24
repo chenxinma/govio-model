@@ -1,0 +1,31 @@
+{
+  "name": "govio-model-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "govio-model 三栏画布前端（DSL 编辑 | 画布 | chat）",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@codemirror/lang-sql": "^6.9.0",
+    "@codemirror/state": "^6.5.2",
+    "@codemirror/view": "^6.36.8",
+    "@dagrejs/dagre": "^3.1.5",
+    "@uiw/react-codemirror": "^4.25.0",
+    "@xyflow/react": "^12.8.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zustand": "^5.0.6"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.6",
+    "@vitejs/plugin-react": "^4.6.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.0.0"
+  }
+}

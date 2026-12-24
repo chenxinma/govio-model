@@ -1,0 +1,589 @@
+/* design.md（Anthropic Analysis tokens）全量落成本文件 CSS 变量。
+   纪律：组件里不得出现硬编码色值/圆角/间距 —— 一律引用这里的 var()；
+   内联样式只允许布局尺寸（宽高/百分比，如画布节点坐标）。
+   单色纪律：severity 只走 E/W/I/U 字母徽标 + 墨色阶，不引入新色相。 */
+
+:root {
+  /* ---- colors ---- */
+  --color-primary: #141413;
+  --color-on-primary: #faf9f5;
+  --color-charcoal: #30302e;
+  --color-control-dark: #262624;
+  --color-canvas: #faf9f5;
+  --color-surface-card: #f5f4ed;
+  --color-surface-strong: #e8e6dc;
+  --color-surface-dark: #141413;
+  --color-hairline: #dedcd1;
+  --color-hairline-strong: #c2c0b6;
+  --color-hairline-dark: #3d3d3a;
+  --color-ink: #141413;
+  --color-ink-muted: #5e5d59;
+  --color-ink-subtle: #87867f;
+  --color-ink-faint: #b0aea5;
+
+  /* ---- radii ---- */
+  --radius-none: 0px;
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  /* ---- spacing（8px 基） ---- */
+  --space-xxs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-xxl: 48px;
+
+  /* ---- 字体栈 ---- */
+  --font-sans: "Anthropic Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-serif: "Anthropic Serif", Georgia, serif;
+  --font-mono: "Anthropic Mono", "JetBrains Mono", ui-monospace, monospace;
+
+  /* ---- typography（取 design.md 中本界面用到的层级） ---- */
+  --text-body-size: 17px;
+  --text-body-line: 25.5px;
+  --text-caption-size: 13px;
+  --text-caption-line: 20px;
+  --text-caption-track: 0.13px;
+  --text-micro-size: 11px;
+  --text-micro-line: 16.5px;
+  --text-micro-track: 0.2px;
+  --text-title-sm-size: 16px;
+  --text-title-sm-line: 21px;
+  --text-body-sm-size: 15px;
+  --text-body-sm-line: 22px;
+}
+
+/* ---- 基础 ---- */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-line);
+  color: var(--color-ink);
+  background: var(--color-canvas);
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+/* ---- 排版 Utility ---- */
+.t-serif {
+  font-family: var(--font-serif);
+}
+.t-mono {
+  font-family: var(--font-mono);
+}
+.t-caption {
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  letter-spacing: var(--text-caption-track);
+}
+.t-caption-strong {
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  letter-spacing: var(--text-caption-track);
+  font-weight: 600;
+}
+.t-micro {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro-size);
+  line-height: var(--text-micro-line);
+  letter-spacing: var(--text-micro-track);
+  text-transform: uppercase;
+}
+.t-label-mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  letter-spacing: var(--text-caption-track);
+  text-transform: uppercase;
+}
+.t-title-sm {
+  font-size: var(--text-title-sm-size);
+  line-height: var(--text-title-sm-line);
+  font-weight: 700;
+}
+.t-muted {
+  color: var(--color-ink-muted);
+}
+.t-subtle {
+  color: var(--color-ink-subtle);
+}
+
+/* ---- 按钮 ---- */
+.button-primary {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  padding: var(--space-xs) var(--space-lg);
+  height: 36px;
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-line);
+}
+
+.button-small {
+  background: var(--color-surface-strong);
+  color: var(--color-charcoal);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-sm);
+  padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-md);
+  height: 28px;
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  letter-spacing: var(--text-caption-track);
+}
+
+/* ---- nav pill（文件 tabs） ---- */
+.nav-pill {
+  background: var(--color-surface-card);
+  color: var(--color-hairline-dark);
+  border: 1px solid var(--color-surface-strong);
+  border-radius: var(--radius-full);
+  padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-md);
+  height: 28px;
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  letter-spacing: var(--text-caption-track);
+  white-space: nowrap;
+}
+
+.nav-pill-active {
+  background: var(--color-surface-strong);
+  color: var(--color-charcoal);
+  border: 1px solid var(--color-hairline);
+}
+
+/* ---- severity 徽标（单色纪律：E/W/I/U 字母，无新色相） ---- */
+.sev-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro-size);
+  line-height: 1;
+  flex: none;
+}
+.sev-error {
+  background: var(--color-surface-dark);
+  color: var(--color-on-primary);
+}
+.sev-warn {
+  background: transparent;
+  border: 1px solid var(--color-hairline-strong);
+  color: var(--color-ink);
+}
+.sev-info {
+  background: transparent;
+  color: var(--color-ink-muted);
+}
+.sev-unknown {
+  background: transparent;
+  color: var(--color-ink-faint);
+}
+
+/* ---- 应用骨架：顶栏 + 三栏 ---- */
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.app-main {
+  flex: 1;
+  display: grid;
+  /* DSL 栏宽度由 App 的 --dsl-w 控制（初始 = 最小宽，上限视口 50%）；
+     第二列是分隔条；chat 栏固定 */
+  grid-template-columns: var(--dsl-w, 280px) 6px 1fr 360px;
+  min-height: 0;
+}
+
+/* 左/中栏分隔条：拖拽 / 方向键调宽；底色即栏间发丝线 */
+.splitter {
+  width: 6px;
+  background: var(--color-hairline);
+  cursor: col-resize;
+  flex: none;
+}
+.splitter:hover,
+.splitter:focus-visible {
+  background: var(--color-surface-strong);
+  outline: none;
+}
+
+/* 画布边：发丝线强档描边；handle 只作锚点，视觉隐藏 */
+.react-flow__edge-path {
+  stroke: var(--color-hairline-strong);
+  stroke-width: 1.25px;
+}
+.react-flow__handle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-canvas);
+}
+/* 左栏右边界由 .splitter 的发丝线承担，不再另加 border */
+.pane-chat {
+  border-left: 1px solid var(--color-hairline);
+}
+
+/* ---- TopBar ---- */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  height: 52px;
+  padding: 0 var(--space-md);
+  border-bottom: 1px solid var(--color-hairline);
+  background: var(--color-canvas);
+  flex: none;
+}
+.topbar-project {
+  font-family: var(--font-serif);
+  font-size: var(--text-title-sm-size);
+  font-weight: 700;
+  color: var(--color-ink);
+}
+.topbar-entry {
+  color: var(--color-ink-subtle);
+}
+.topbar-spacer {
+  flex: 1;
+}
+.topbar-saves {
+  display: flex;
+  gap: var(--space-xs);
+}
+.topbar-counts {
+  display: flex;
+  gap: var(--space-sm);
+  color: var(--color-ink-muted);
+}
+
+/* ---- DslPane ---- */
+.dsl-tabs {
+  display: flex;
+  gap: var(--space-xs);
+  padding: var(--space-sm);
+  border-bottom: 1px solid var(--color-hairline);
+  overflow-x: auto;
+  flex: none;
+}
+.dsl-editor {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+/* @uiw 的包装层（.cm-theme-light）高度默认 auto，会断高度链：.cm-editor 的
+   height:100% 对着包装层的内容高度解析 → scroller 永不滚动、底部被 .dsl-editor
+   的 overflow:hidden 裁掉（实测 cm-content 917px 无滚动条）。逐层透传高度。 */
+.dsl-editor > div {
+  height: 100%;
+}
+.dsl-editor .cm-editor {
+  height: 100%;
+  background: var(--color-canvas);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption-size);
+}
+.dsl-editor .cm-editor.cm-focused {
+  outline: none;
+}
+/* 画布/findings 点击定位时的临时行高亮（2s 后由 JS 移除） */
+.dsl-editor .locate-highlight {
+  background: var(--color-surface-strong);
+}
+
+.findings {
+  flex: none;
+  max-height: 38%;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--color-hairline);
+}
+.findings-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  background: transparent;
+  border: none;
+  color: var(--color-ink-muted);
+  text-align: left;
+}
+.findings-list {
+  overflow-y: auto;
+  min-height: 0;
+}
+.finding-row-disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.finding-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  width: 100%;
+  padding: var(--space-xs) var(--space-sm);
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--color-hairline);
+  text-align: left;
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  color: var(--color-ink);
+}
+.finding-row:hover {
+  background: var(--color-surface-card);
+}
+.finding-code {
+  font-family: var(--font-mono);
+  flex: none;
+}
+.finding-message {
+  flex: 1;
+  min-width: 0;
+}
+.finding-line {
+  color: var(--color-ink-subtle);
+  flex: none;
+}
+
+/* ---- CanvasPane ---- */
+.canvas-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-ink-faint);
+}
+.canvas-wrap {
+  flex: 1;
+  min-height: 0;
+}
+.react-flow {
+  background: var(--color-canvas);
+}
+.react-flow__edge-path {
+  stroke: var(--color-hairline-strong);
+}
+
+.table-card {
+  width: 224px; /* 与 CanvasPane 的 NODE_W 布局常量保持一致 */
+  background: var(--color-surface-card);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+  padding: var(--space-sm);
+  cursor: pointer;
+}
+.table-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.table-card-name {
+  font-weight: 700;
+  font-size: var(--text-title-sm-size);
+  line-height: var(--text-title-sm-line);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.table-card-count {
+  color: var(--color-ink-muted);
+}
+.table-card-meta {
+  color: var(--color-ink-subtle);
+  margin-top: var(--space-xxs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.table-card-fields {
+  list-style: none;
+  margin: var(--space-xs) 0 0;
+  padding: var(--space-xs) 0 0;
+  border-top: 1px solid var(--color-hairline);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro-size);
+  line-height: var(--text-micro-line);
+  color: var(--color-ink-muted);
+}
+.table-card-fields li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
+.field-type {
+  color: var(--color-ink-faint);
+}
+
+.domain-label {
+  color: var(--color-ink-subtle);
+  padding-bottom: var(--space-xxs);
+}
+
+/* ---- ChatPane ---- */
+.chat-stream {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+.chat-user {
+  align-self: flex-end;
+  max-width: 88%;
+  background: var(--color-surface-card);
+  border-radius: var(--radius-lg);
+  padding: var(--space-xs) var(--space-sm);
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-line);
+  white-space: pre-wrap;
+}
+.chat-assistant {
+  font-family: var(--font-serif);
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-line);
+  white-space: pre-wrap;
+  color: var(--color-ink);
+}
+.chat-tool {
+  color: var(--color-ink-subtle);
+}
+.chat-status {
+  color: var(--color-ink-muted);
+  padding: 0 var(--space-md) var(--space-xs);
+}
+
+.proposal-card {
+  background: var(--color-surface-card);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-xl);
+  padding: var(--space-sm) var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.proposal-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  color: var(--color-ink-muted);
+}
+.proposal-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.proposal-block {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro-size);
+  line-height: var(--text-micro-line);
+  background: var(--color-canvas);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-xs);
+  padding: var(--space-xs);
+  white-space: pre;
+}
+.proposal-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+.proposal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro-size);
+  color: var(--color-ink-muted);
+}
+.proposal-summary {
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  color: var(--color-ink-muted);
+}
+.proposal-actions {
+  display: flex;
+  gap: var(--space-xs);
+}
+.proposal-stale {
+  border: 1px solid var(--color-hairline-strong);
+  border-radius: var(--radius-sm);
+  padding: var(--space-xs);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  color: var(--color-ink);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.proposal-handled {
+  color: var(--color-ink-faint);
+}
+
+.chat-composer {
+  flex: none;
+  border-top: 1px solid var(--color-hairline);
+  padding: var(--space-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.chat-input {
+  width: 100%;
+  resize: none;
+  height: 64px;
+  background: var(--color-surface-card);
+  color: var(--color-ink);
+  border: 1px solid var(--color-surface-strong);
+  border-radius: var(--radius-sm);
+  padding: var(--space-xs) var(--space-sm);
+  font-family: var(--font-sans);
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-line);
+}
+.chat-input:focus {
+  outline: 1px solid var(--color-hairline-strong);
+}
+.chat-hint {
+  color: var(--color-ink-faint);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}

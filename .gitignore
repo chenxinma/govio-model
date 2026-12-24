@@ -23,6 +23,7 @@ tmp/
 .tmp/
 *.tmp
 pilot-log.jsonl
+.govio-model/
 
 # 编辑器与系统
 .vscode/

@@ -13,10 +13,15 @@
   "author": "chenxin.ma <chenxin.ma@qq.com>",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "test": "node --test \"tests/**/*.test.mjs\" \"tests/**/*.test.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
-    "verify": "npm run verify:catalog && npm run verify:types && npm run verify:a6 && npm run verify:dsl && npm run verify:semantics && npm run verify:project && npm run verify:determinism",
+    "verify": "npm run verify:catalog && npm run verify:types && npm run verify:a6 && npm run verify:dsl && npm run verify:semantics && npm run verify:project && npm run verify:determinism && npm run verify:studio && npm run verify:web",
+    "verify:studio": "node scripts/smoke-studio.ts",
+  "verify:web": "npm --prefix web run typecheck",
     "verify:catalog": "node scripts/check-docs.cjs",
     "verify:types": "npm run typecheck",
     "verify:project": "node --test \"tests/project/manifest.test.ts\"",
@@ -24,6 +29,11 @@
     "verify:dsl": "node --test \"tests/dsl/dsl.test.ts\" \"tests/dsl/metadata.test.ts\"",
     "verify:semantics": "node --test \"tests/semantics/checks.test.ts\" \"tests/semantics/engine.test.ts\"",
     "verify:determinism": "node scripts/verify-determinism.ts",
+    "dev": "npm --prefix web run dev",
+    "dev:server": "node server/serve.ts --port 5175",
+    "dev:web": "npm --prefix web run dev",
+    "build:web": "npm --prefix web run build",
+    "serve": "node server/serve.ts",
     "golden:update": "node scripts/golden-update.mjs",
     "probe:shapes": "node scripts/probe-shapes.mjs",
     "probe:m1": "node scripts/probe-m1.mjs",
@@ -31,10 +41,14 @@
   },
   "dependencies": {
     "@dbml/core": "13.1.1",
+    "@earendil-works/pi-coding-agent": "^1.11.0",
+    "typebox": "^1.4.12",
+    "ws": "^8.23.4",
     "yaml": "2.9.1"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
+    "@types/ws": "^8.18.2",
     "typescript": "5.9.3"
   }
 }

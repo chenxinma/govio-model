@@ -166,8 +166,11 @@ export function resolveUse(fromFile: string, spec: string): string {
  * 从磁盘递归收集一个 DSL 工程的全部源文件（跟 `use * from` 依赖）。
  * 返回的 path 均为**工程相对路径**（反斜杠已归一），并按路径排序 —— 确定性纪律。
  * 缺文件不报错，交给 parseDbmlProject 出 diags（A6-5 已证：缺依赖会报而非静默忽略）。
+ *
+ * `overrides`：编辑器 draft 覆盖表（工程相对路径 → 未保存文本）。
+ * 命中覆盖的文件**不读磁盘**——画布实时预览的是 buffer，不是主档（draft 模型）。
  */
-export function collectSources(entry: string): DslSource[] {
+export function collectSources(entry: string, overrides?: Readonly<Record<string, string>>): DslSource[] {
   const norm = (p: string): string => p.split("\\").join("/");
   const entryRel = norm(entry);
   const out = new Map<string, string>();
@@ -176,12 +179,17 @@ export function collectSources(entry: string): DslSource[] {
   while (queue.length > 0) {
     const rel = queue.shift() as string;
     if (out.has(rel)) continue;
+    const override = overrides ? overrides[norm(rel)] : undefined;
     let text: string;
-    try {
-      text = readFileSync(rel, "utf8");
-    } catch {
-      out.set(rel, ""); // 让 DBML 报「找不到依赖」而不是在这里抛（D28 降级纪律）
-      continue;
+    if (override !== undefined) {
+      text = override;
+    } else {
+      try {
+        text = readFileSync(rel, "utf8");
+      } catch {
+        out.set(rel, ""); // 让 DBML 报「找不到依赖」而不是在这里抛（D28 降级纪律）
+        continue;
+      }
     }
     out.set(rel, text);
     for (const m of text.matchAll(USE_RE)) {
