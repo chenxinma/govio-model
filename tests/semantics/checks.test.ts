@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import {
   applyOverrides, byGroup, editTimeChecks, enabledChecks, externalChecks,
-  loadChecks, loadDefaultChecks, DEFAULT_CHECKS_PATH,
+  loadChecks, loadDefaultChecks, resetDefaultChecksCache, DEFAULT_CHECKS_PATH,
 } from "../../src/semantics/checks.ts";
 
 const { checks: DEFAULTS, findings: LOAD_FINDINGS } = loadDefaultChecks();
@@ -24,6 +24,15 @@ describe("产品默认码表加载", () => {
   it("读到 141 条、零加载期 finding", () => {
     assert.equal(DEFAULTS.length, 141);
     assert.deepEqual(LOAD_FINDINGS, []);
+  });
+
+  it("默认码表模块级 memo；resetDefaultChecksCache 后可重新加载（#5）", () => {
+    const a = loadDefaultChecks();
+    assert.equal(loadDefaultChecks(), a, "应命中缓存返回同一对象");
+    resetDefaultChecksCache();
+    const b = loadDefaultChecks();
+    assert.notEqual(b, a, "重置后应重新读取");
+    assert.deepEqual(b.checks.map((c) => c.code), a.checks.map((c) => c.code));
   });
 
   it("一期 enabled = 93 条、10 组（与清单 v1.1 一致）", () => {

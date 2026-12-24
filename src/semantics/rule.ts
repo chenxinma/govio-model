@@ -64,9 +64,10 @@ export interface RuleAt {
   column?: number;
 }
 
-/** 规则产出的 finding：消息 + （可选）定位 */
+/** 规则产出的 finding：消息 + （可选）定位 + （可选）finding 级 severity */
 export interface RuleFinding extends RuleAt {
   message: string;
+  severity?: Severity;
 }
 
 /** 单条规则的判定结果 */
@@ -151,14 +152,13 @@ export const ok = (): RuleResult => ({ state: "consistent", findings: [] });
 export function violation(message: string, at?: RuleAt, severity?: Severity): RuleResult {
   return {
     state: "conflict",
-    findings: [{ message, ...at }],
-    ...(severity ? { severity } : {}),
+    findings: [{ message, ...at, ...(severity ? { severity } : {}) }],
   };
 }
 
 /** 证据不足：降 unknown，进人工确认清单，不阻塞（清单 §0 三态通则） */
 export function unknown(message: string, at?: RuleAt): RuleResult {
-  return { state: "unknown", severity: "unknown", findings: [{ message, ...at }] };
+  return { state: "unknown", findings: [{ message, ...at, severity: "unknown" }] };
 }
 
 /** 多条结果合并（模型级规则常在多对象上命中）：conflict > unknown > consistent */
@@ -172,8 +172,7 @@ export function violations(items: RuleResult[]): RuleResult {
     : items.some((r) => r.state === "unknown")
       ? "unknown"
       : "consistent";
-  const sev = items.find((r) => r.severity !== undefined)?.severity;
-  return { state, findings, ...(sev ? { severity: sev } : {}) };
+  return { state, findings };
 }
 
 /**
@@ -181,7 +180,7 @@ export function violations(items: RuleResult[]): RuleResult {
  * 用于「客观上存在差异但模型已正确消歧」这类情形（如 CM-005 两侧各自挂了 term_id）。
  */
 export function note(message: string, at?: RuleAt): RuleResult {
-  return { state: "consistent", severity: "info", findings: [{ message, ...at }] };
+  return { state: "consistent", findings: [{ message, ...at, severity: "info" }] };
 }
 
 // ---- 引擎 ----
@@ -296,7 +295,7 @@ export function runRules(
     for (const f of res.findings) {
       findings.push({
         code: def.code,
-        severity: res.severity ?? def.severity,
+        severity: f.severity ?? res.severity ?? def.severity,
         path: f.path ?? anchor.path,
         line: f.line ?? anchor.line,
         column: f.column ?? anchor.column,
@@ -361,6 +360,7 @@ export function runRules(
               push(rule.run(ctx), fieldAnchor(input, table.name, field.name), def);
             }
           }
+          states[def.code] = mergeState(states[def.code], "consistent");
           break;
         }
         case "ref": {
@@ -381,6 +381,7 @@ export function runRules(
             };
             push(rule.run(ctx), refAnchor(input, index), def);
           });
+          states[def.code] = mergeState(states[def.code], "consistent");
           break;
         }
       }

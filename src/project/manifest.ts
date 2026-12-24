@@ -14,7 +14,7 @@
  */
 import { readFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
-import { META_KEY_BY_NAME, validateMetadata } from "../dsl/metadata.ts";
+import { validateMetadata } from "../dsl/metadata.ts";
 import type { Finding, Severity } from "../dsl/types.ts";
 import type { Paradigm } from "../dsl/metadata.ts";
 
@@ -170,11 +170,6 @@ export function loadManifest(path: string): LoadedManifest {
     if (v && typeof v.value === "string") governance[k] = v.value;
   }
   // 三个角色必须是独立字段（spec §1.3 硬约束）；混填由 GV-004 判，这里只保证结构上分得开
-  for (const k of govKeys) {
-    const def = META_KEY_BY_NAME.get(k);
-    if (def && !def.targets.includes("project"))
-      at(1, "CFG-030", "error", `键 ${k} 在 §4 注册表里不允许用于 project 级（注册表与清单需同步）`);
-  }
 
   // ---- inputs ----
   const inputsRaw = isRecord(doc.inputs) ? doc.inputs : undefined;

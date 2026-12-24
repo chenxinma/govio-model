@@ -10,6 +10,8 @@
  *     （M1 探针实测）。本模块固定带上该选项。
  *   - `filepath` 形状为 `{ root:'/', segments:['models','crm','source.dbml'] }`。
  */
+import { readFileSync } from "node:fs";
+import * as nodePath from "node:path";
 import { ModelExporter, Parser } from "@dbml/core";
 import type { Database } from "@dbml/core";
 import { errorToFindings } from "./diags.ts";
@@ -155,23 +157,17 @@ const USE_RE = /^\s*use\s+\*\s+from\s+['"]([^'"]+)['"]/gm;
 
 /** 把 `use` 里的引用解析为工程相对路径：支持 `./x.dbml` / `./x` / `x.dbml` / `./sub/x.dbml` */
 export function resolveUse(fromFile: string, spec: string): string {
-  const { posix } = pathShims;
-  const dir = posix.dirname(fromFile);
-  const joined = posix.normalize(posix.join(dir, spec));
+  const dir = nodePath.posix.dirname(fromFile);
+  const joined = nodePath.posix.normalize(nodePath.posix.join(dir, spec));
   return joined.endsWith(".dbml") ? joined : `${joined}.dbml`;
 }
-
-// 避免顶层 import node:path 影响浏览器侧复用（server/worker 均可动态拿到）
-import * as nodePath from "node:path";
-const pathShims = { posix: nodePath.posix };
 
 /**
  * 从磁盘递归收集一个 DSL 工程的全部源文件（跟 `use * from` 依赖）。
  * 返回的 path 均为**工程相对路径**（反斜杠已归一），并按路径排序 —— 确定性纪律。
  * 缺文件不报错，交给 parseDbmlProject 出 diags（A6-5 已证：缺依赖会报而非静默忽略）。
  */
-export async function collectSources(entry: string): Promise<DslSource[]> {
-  const { readFile } = await import("node:fs/promises");
+export function collectSources(entry: string): DslSource[] {
   const norm = (p: string): string => p.split("\\").join("/");
   const entryRel = norm(entry);
   const out = new Map<string, string>();
@@ -182,7 +178,7 @@ export async function collectSources(entry: string): Promise<DslSource[]> {
     if (out.has(rel)) continue;
     let text: string;
     try {
-      text = await readFile(rel, "utf8");
+      text = readFileSync(rel, "utf8");
     } catch {
       out.set(rel, ""); // 让 DBML 报「找不到依赖」而不是在这里抛（D28 降级纪律）
       continue;
@@ -203,7 +199,7 @@ export async function collectSources(entry: string): Promise<DslSource[]> {
 
 /** 便捷：从磁盘读一个工程（递归跟 `use * from`） */
 export async function parseFromDisk(entry: string): Promise<ParsedModel> {
-  const sources = await collectSources(entry);
+  const sources = collectSources(entry);
   const entryRel = entry.split("\\").join("/");
   return parseModel(sources, entryRel);
 }

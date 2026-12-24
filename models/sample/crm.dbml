@@ -14,7 +14,7 @@ Table customer [
   lifecycle_state: "draft",
   dependencies: "region_code>region_name"
 ] {
-  id bigint [pk, increment, definition: "客户代理主键（无业务含义）"]
+  id bigint [pk, increment, definition: "客户代理主键（无业务含义）", term_id: "T_CRM_CUST_ID"]
   code varchar(32) [not null, unique, cde: true, definition: "客户编码：全局唯一，来源 CRM", term_id: "T_CUST_CODE", synonyms: "客户号,客户编号", dq_rules: "[{\"type\":\"unique\"},{\"type\":\"not_null\"}]"]
   name varchar(200) [not null, definition: "客户名称", term_id: "T_CUST_NAME"]
   status varchar(20) [not null, default: 'active', definition: "客户状态", code_set: "CS_CUST_STATUS", allowed_values: "active,churned,frozen"]
@@ -37,8 +37,8 @@ Table customer_contact [
   source: "crm_prod.public.customer_contact",
   lifecycle_state: "draft"
 ] {
-  id bigint [pk, increment, definition: "联系方式代理主键"]
-  customer_id bigint [not null, definition: "所属客户"]
+  id bigint [pk, increment, definition: "联系方式代理主键", term_id: "T_CRM_CONTACT_ID"]
+  customer_id bigint [not null, definition: "所属客户", term_id: "T_CRM_CONTACT_CUST"]
   contact_type varchar(20) [not null, definition: "联系方式类型", code_set: "CS_CONTACT_TYPE"]
   contact_value varchar(200) [not null, definition: "联系方式值", sensitivity: "个人信息"]
   is_primary boolean [not null, default: false, definition: "是否主要联系人"]

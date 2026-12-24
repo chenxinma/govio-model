@@ -6,7 +6,6 @@
  * （字段 → 表 → schema → 兜底），否则同一条 finding 在不同规则里会钉到不同位置，
  * PR 行内评论（A7）和画布钉节点（A5）就对不上了。
  */
-import type { PositionIndex } from "../../dsl/positions.ts";
 import type { RuleInput } from "../rule.ts";
 
 export interface Anchor {
@@ -46,11 +45,5 @@ export function refAt(input: RuleInput, index: number): Anchor {
 /** 模型级锚点：schema token → 兜底 */
 export function modelAt(input: RuleInput): Anchor {
   const p = input.positions.schema() ?? input.positions.fallback(input.manifest.inputs.entry);
-  return { path: p.path, line: p.line, column: p.column };
-}
-
-/** 供不需要 RuleInput 的调用方（测试、独立工具）直接用 PositionIndex 取锚点 */
-export function anchorFrom(positions: PositionIndex, entry: string): Anchor {
-  const p = positions.schema() ?? positions.fallback(entry);
   return { path: p.path, line: p.line, column: p.column };
 }

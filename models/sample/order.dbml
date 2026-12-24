@@ -22,7 +22,7 @@ Table orders [
   lifecycle_state: "draft",
   requirement_refs: "[\"REQ-2026-011\",\"REQ-2026-014\"]"
 ] {
-  id bigint [pk, increment, definition: "订单代理主键"]
+  id bigint [pk, increment, definition: "订单代理主键", term_id: "T_ORDER_ID"]
   order_no varchar(32) [not null, unique, cde: true, definition: "订单号：对外唯一凭证号", term_id: "T_ORDER_NO", dq_rules: "[{\"type\":\"unique\"},{\"type\":\"not_null\"}]"]
   customer_id bigint [not null, definition: "下单客户", term_id: "T_CUST_CODE"]
   order_status varchar(20) [not null, default: 'new', definition: "订单状态", code_set: "CS_ORDER_STATUS", allowed_values: "new,paid,shipped,closed,cancelled"]
@@ -46,7 +46,7 @@ Table order_line [
   lifecycle_state: "draft",
   dependencies: "product_id>product_name+unit_price"
 ] {
-  id bigint [pk, increment, definition: "订单明细代理主键"]
+  id bigint [pk, increment, definition: "订单明细代理主键", term_id: "T_ORDER_LINE_ID"]
   order_id bigint [not null, definition: "所属订单"]
   product_id bigint [not null, definition: "商品", term_id: "T_SKU"]
   product_name varchar(200) [definition: "商品名称（冗余，由 product_id 决定 → N3-003 传递依赖）", derived: "product_id → product.name"]

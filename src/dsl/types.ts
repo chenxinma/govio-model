@@ -27,8 +27,6 @@ export type FindingSource = "syntax" | "schema" | "rule";
  *                 **不属于检查清单的 141 条**，故不占用 CM-/GL- 等码组（D24：码号权威在清单）
  *   `<组>-<num>`   规则 finding——码号一律来自 `checks.default.yaml` / 检查清单
  */
-export const CODE_NAMESPACE = { syntax: "DSL-", schema: "META-" } as const;
-
 export interface Finding {
   /** 规则码（`N3-005`）或语法诊断码（`DSL-3022`，见 diags.ts 的命名空间约定） */
   code: string;

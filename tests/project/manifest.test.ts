@@ -205,6 +205,15 @@ describe("工程级治理属性走 §4 注册表校验（不另立键定义）",
     });
   });
 
+  it("四个工程级治理键在 §4 注册表里都允许 project 级（CFG-030 前置不变量）", async () => {
+    const { META_KEY_BY_NAME } = await import("../../src/dsl/metadata.ts");
+    for (const k of ["owner", "steward", "custodian", "system_of_record"]) {
+      const def = META_KEY_BY_NAME.get(k);
+      assert.ok(def, `${k} 应在注册表里`);
+      assert.ok(def!.targets.includes("project"), `${k} 应允许 project 级`);
+    }
+  });
+
   it("未知工程级键不会泄漏进 governance（闭合类型 + 白名单）", () => {
     withManifest(`${MINIMAL}\nownername: 张三\n`, (f) => {
       const r = loadManifest(f);

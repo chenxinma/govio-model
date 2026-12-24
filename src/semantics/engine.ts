@@ -8,12 +8,13 @@
  * 让编辑器、CI、Agent 回喂循环都能拿到可定位的诊断。
  */
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { buildPositions } from "../dsl/positions.ts";
 import { normalizeTypes } from "../dsl/normalize-types.ts";
-import { parseModel, resolveUse } from "../dsl/parse.ts";
+import { collectSources, parseModel } from "../dsl/parse.ts";
 import type { ParsedModel } from "../dsl/parse.ts";
 import { validateModelMetadata } from "../dsl/metadata.ts";
-import type { Finding } from "../dsl/types.ts";
+import type { Finding, TypeRewrite } from "../dsl/types.ts";
 import { compareFindings, toPrComment } from "../dsl/types.ts";
 import { loadManifest } from "../project/manifest.ts";
 import type { ModelManifest } from "../project/manifest.ts";
@@ -47,11 +48,16 @@ export interface ProjectReport {
   parsed?: ParsedModel;
   /** 语法（DSL-）+ schema（META-）+ 配置（CFG-）+ 规则（码组）四类 findings，已全局排序 */
   findings: Finding[];
+  /** 类型归一改写记录（RV-004 与说明书附录消费） */
+  typeRewrites: TypeRewrite[];
   rules: EngineReport;
   gate: GateVerdict;
   namingPack: NamingPack;
   checks: CheckDef[];
 }
+
+/** 默认规范包随包发布，必须相对模块自身解析（否则 npx 下 cwd 是用户工程目录） */
+const DEFAULT_NAMING_PACK_PATH = fileURLToPath(new URL("../../config/naming.default.yaml", import.meta.url));
 
 /** 跑一个工程的全量校验（保存 / 出说明书 / 定稿三个时机都用它） */
 export function checkProject(opts: CheckProjectOptions): ProjectReport {
@@ -73,7 +79,7 @@ export function checkProject(opts: CheckProjectOptions): ProjectReport {
 
   // 3) 规范包
   const packPath = opts.namingPackPath ?? manifest.naming_pack;
-  const namingPack = packPath ? loadNamingPack(packPath) : loadNamingPack("config/naming.default.yaml");
+  const namingPack = packPath ? loadNamingPack(packPath) : loadNamingPack(DEFAULT_NAMING_PACK_PATH);
   findings.push(...namingPack.findings);
 
   // 4) DSL 解析（闭包收集多文件）
@@ -85,6 +91,7 @@ export function checkProject(opts: CheckProjectOptions): ProjectReport {
       manifest,
       parsed,
       findings: findings.sort(compareFindings),
+      typeRewrites: [],
       rules: { findings: [], states: {}, skipped: [], unimplemented: [], errors: [] },
       gate: { pass: false, blocking: [], referenceOnly: manifest.gate.mode === "reference_only" },
       namingPack,
@@ -93,7 +100,7 @@ export function checkProject(opts: CheckProjectOptions): ProjectReport {
   }
 
   // 5) 类型归一（R1）——必须在任何 DDL 导出之前
-  normalizeTypes(parsed.database, parsed.json);
+  const { rewrites } = normalizeTypes(parsed.database, parsed.json);
 
   // 6) 位置索引（F7）+ metadata schema 校验
   const positions = buildPositions(parsed.database, manifest.inputs.entry);
@@ -120,6 +127,7 @@ export function checkProject(opts: CheckProjectOptions): ProjectReport {
     manifest,
     parsed,
     findings,
+    typeRewrites: rewrites,
     rules: report,
     gate: evaluateGate(findings, manifest),
     namingPack,
@@ -145,33 +153,8 @@ function parseFromManifest(manifest: ModelManifest): ParsedModel {
       sources: [],
     };
   }
-  // 同步版本的多文件收集：先扫 use 闭包再一次性挂载
-  const sources = collectSync(entry, text);
+  const sources = collectSources(entry);
   return parseModel(sources, entry);
-}
-
-function collectSync(entry: string, text: string): { path: string; text: string }[] {
-  const out = new Map<string, string>();
-  const queue: [string, string][] = [[entry, text]];
-  while (queue.length > 0) {
-    const [p, t] = queue.shift() as [string, string];
-    if (out.has(p)) continue;
-    out.set(p, t);
-    for (const m of t.matchAll(/^\s*use\s+\*\s+from\s+['"]([^'"]+)['"]/gm)) {
-      const spec = m[1];
-      if (!spec) continue;
-      const dep = resolveUse(p, spec);
-      if (out.has(dep)) continue;
-      try {
-        queue.push([dep, readFileSync(dep, "utf8")]);
-      } catch {
-        out.set(dep, ""); // 让 DBML 报「依赖不存在」而不是在这里抛（D28）
-      }
-    }
-  }
-  return [...out.entries()]
-    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-    .map(([path, t]) => ({ path, text: t }));
 }
 
 function emptyReport(findings: Finding[]): ProjectReport {
@@ -179,9 +162,10 @@ function emptyReport(findings: Finding[]): ProjectReport {
   return {
     ok: false,
     findings,
+    typeRewrites: [],
     rules: { findings: [], states: {}, skipped: [], unimplemented: [], errors: [] },
     gate: { pass: false, blocking: findings.filter((f) => f.severity === "error"), referenceOnly: false },
-    namingPack: loadNamingPack("config/naming.default.yaml"),
+    namingPack: loadNamingPack(DEFAULT_NAMING_PACK_PATH),
     checks: [],
   };
 }

@@ -76,7 +76,7 @@ const failures: string[] = [];
 const t0 = performance.now();
 
 for (const entry of entries) {
-  const sources = await collectSources(entry);
+  const sources = collectSources(entry);
   const parsed = parseModel(sources, entry);
 
   if (!parsed.ok || !parsed.database) {

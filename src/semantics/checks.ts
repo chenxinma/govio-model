@@ -11,6 +11,7 @@
  * 说明书第 11 节要**双口径呈报**（默认 severity / 覆盖后 severity），故 CheckDef 保留 defaultSeverity。
  */
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import type { Finding, Severity } from "../dsl/types.ts";
 import { SEVERITY_RANK } from "../dsl/types.ts";
@@ -21,6 +22,7 @@ export type Needs =
   | "stats" | "scorecard" | "human" | "config" | "datasource";
 
 export const DEFAULT_CHECKS_PATH = "src/semantics/checks.default.yaml";
+const DEFAULT_CHECKS_FILE = fileURLToPath(new URL("./checks.default.yaml", import.meta.url));
 
 export interface CheckDef {
   code: string;
@@ -126,28 +128,46 @@ function toCheckDef(raw: unknown, path: string, idx: number, out: Finding[]): Ch
   };
 }
 
-/** 读产品默认码表 */
-export function loadDefaultChecks(file: string = DEFAULT_CHECKS_PATH): { checks: CheckDef[]; findings: Finding[] } {
+type DefaultChecks = { checks: CheckDef[]; findings: Finding[] };
+const defaultChecksCache = new Map<string, DefaultChecks>();
+
+/** 测试用：清掉默认码表缓存 */
+export function resetDefaultChecksCache(): void {
+  defaultChecksCache.clear();
+}
+
+/** 读产品默认码表（模块级 memo：码表在一个进程生命周期里不变） */
+export function loadDefaultChecks(file?: string): DefaultChecks {
+  const source = file ?? DEFAULT_CHECKS_PATH;
+  const diskPath = file ?? DEFAULT_CHECKS_FILE;
+  const hit = defaultChecksCache.get(diskPath);
+  if (hit) return hit;
+  const loaded = doLoadDefaultChecks(source, diskPath);
+  defaultChecksCache.set(diskPath, loaded);
+  return loaded;
+}
+
+function doLoadDefaultChecks(source: string, diskPath: string): DefaultChecks {
   const findings: Finding[] = [];
   let doc: unknown;
   try {
-    doc = parseYaml(readFileSync(file, "utf8"));
+    doc = parseYaml(readFileSync(diskPath, "utf8"));
   } catch (e) {
-    findings.push(finding("CFG-000", "error", file, 1, `码表读取/解析失败：${e instanceof Error ? e.message : String(e)}`));
+    findings.push(finding("CFG-000", "error", source, 1, `码表读取/解析失败：${e instanceof Error ? e.message : String(e)}`));
     return { checks: [], findings };
   }
   const list = isRecord(doc) && Array.isArray(doc.checks) ? doc.checks : null;
   if (!list) {
-    findings.push(finding("CFG-000", "error", file, 1, "码表缺少 checks 列表"));
+    findings.push(finding("CFG-000", "error", source, 1, "码表缺少 checks 列表"));
     return { checks: [], findings };
   }
   const checks: CheckDef[] = [];
   const seen = new Set<string>();
   list.forEach((raw, i) => {
-    const def = toCheckDef(raw, file, i, findings);
+    const def = toCheckDef(raw, source, i, findings);
     if (!def) return;
     if (seen.has(def.code)) {
-      findings.push(finding("CFG-006", "error", file, i + 1, `码号重复：${def.code}`));
+      findings.push(finding("CFG-006", "error", source, i + 1, `码号重复：${def.code}`));
       return;
     }
     seen.add(def.code);
@@ -273,7 +293,7 @@ export function applyOverrides(
 /** 一次加载：默认码表 + 可选工程覆盖 */
 export function loadChecks(opts: { overrideFile?: string | null; defaultFile?: string } = {}): LoadedChecks {
   const source = opts.defaultFile ?? DEFAULT_CHECKS_PATH;
-  const { checks, findings } = loadDefaultChecks(source);
+  const { checks, findings } = loadDefaultChecks(opts.defaultFile);
   if (!opts.overrideFile) return { checks, findings, source };
 
   let doc: unknown;

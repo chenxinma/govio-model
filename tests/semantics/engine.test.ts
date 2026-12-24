@@ -79,6 +79,20 @@ describe("规范包加载（CM-003/004/007/009 的判据来源）", () => {
     assert.ok(pack.findings.some((f) => f.code === "CFG-052"));
     assert.deepEqual(pack.blacklist.badPatterns, ["[未闭合"]);
   });
+
+  it("默认规范包相对模块解析：cwd 不在仓库时仍可用（#2）", () => {
+    const p = tempProject('Table tmp {\n  id int [pk, definition: "x"]\n}\n');
+    const prev = process.cwd();
+    try {
+      process.chdir(tmpdir());
+      const rr = checkProject({ manifestPath: p.path });
+      assert.equal(isUsable(rr.namingPack), true, "默认包不得因 cwd 变化退回 <builtin>");
+      assert.ok(rr.findings.some((f) => f.code === "CM-004"), `应命中黑名单 tmp，实际 ${codes(rr.findings).join(",")}`);
+    } finally {
+      process.chdir(prev);
+      p.cleanup();
+    }
+  });
 });
 
 describe("注册表与码表对齐（D24/D30）", () => {
@@ -251,6 +265,36 @@ describe("坏模型：CM 规则必须真的报得出来", () => {
       const rr = checkProject({ manifestPath: p.path, namingPackPath: NAMING_PACK });
       const m = rr.findings.filter((f) => f.code === "CM-008").map((f) => f.message).join(" | ");
       assert.match(m, /scale\(20\) 大于 precision\(18\)/);
+    } finally { p.cleanup(); }
+  });
+
+  it("CM-005 混合场景：已消歧 info 与未消歧 error 各自保留 severity，门槛不放行（#1/#7）", () => {
+    const MIXED = [
+      'Table a [',
+      '  domain: "crm"',
+      '] {',
+      '  code varchar(32) [definition: "甲编码", term_id: "T_A_CODE"]',
+      '  name varchar(64) [definition: "甲名称"]',
+      "  Note: 'a'",
+      '}',
+      'Table b [',
+      '  domain: "order"',
+      '] {',
+      '  code varchar(32) [definition: "乙编码", term_id: "T_B_CODE"]',
+      '  name varchar(64) [definition: "乙名称"]',
+      "  Note: 'b'",
+      '}',
+    ].join("\n");
+    const p = tempProject(MIXED);
+    try {
+      const rr = checkProject({ manifestPath: p.path, namingPackPath: NAMING_PACK });
+      const cm5 = rr.findings.filter((f) => f.code === "CM-005");
+      const resolved = cm5.find((f) => /列名 "code"/.test(f.message));
+      const unresolved = cm5.find((f) => /列名 "name"/.test(f.message));
+      assert.equal(resolved?.severity, "info", "已消歧应保持 info");
+      assert.equal(unresolved?.severity, "error", "未消歧是真违规，不得被 info 压平");
+      assert.equal(rr.gate.pass, false, "有 error 级违规时不得通过门槛");
+      assert.ok(rr.gate.blocking.includes(unresolved!));
     } finally { p.cleanup(); }
   });
 
