@@ -1,21 +1,31 @@
 /**
- * zustand 单一 store：draft buffer + check 结果 + proposals + chat。
+ * zustand 单一 store：draft buffer + check 结果 + proposals + chat + 工程阶段。
  *
  * draft 纪律：files[path].text 是 buffer（可编辑），savedText 是上次写盘文本；
  * 两者不等 = 脏 → useWs debounce 后发 check（只带脏文件）。
  * Save 是唯一写盘路径；Apply 只写 buffer，永不直接落盘。
+ *
+ * 工程阶段（欢迎页 / 新建向导 / 三栏）：
+ *   · phase=welcome：无当前工程（或未连接），欢迎页全屏；不渲染空三栏、不自动 check。
+ *   · phase=loading：project_create / project_open 已发、等 ready（在欢迎页上叠 modal）。
+ *   · phase=studio：ready 已到，三栏工作台；ingestReady 先清空旧工程状态再写入新工程。
  */
 import { create } from "zustand";
-import type { Finding } from "../../src/dsl/types.ts";
+import type { Finding, Severity } from "../../src/dsl/types.ts";
 import type { ModelJson } from "../../src/dsl/parse.ts";
+import { applyDslOp } from "../../src/dsl/render.ts";
 import type {
+  DslCatalog,
+  ProjectSummary,
   TriState,
   WSAnchorPos,
   WSAnchors,
   WSCheckResult,
+  WSModelOption,
   WSProposal,
   WSServerMessage,
 } from "../../shared/ws-protocol.ts";
+import { newDbmlFileText, tableTemplate } from "./prompts.ts";
 
 export interface FileBuffer {
   /** 当前 buffer（编辑即脏） */
@@ -24,14 +34,45 @@ export interface FileBuffer {
   savedText: string;
 }
 
+export interface ManifestBuffer {
+  /** 清单文件路径（仓库根相对或绝对；save 直接回传） */
+  path: string;
+  /** 设置面板 textarea 当前文本 */
+  text: string;
+  /** 上次 ready / save 时的文本 */
+  savedText: string;
+}
+
+export type ToolStatus = "running" | "success" | "failure";
+
 export type ChatItem =
   | { kind: "user"; text: string }
   | { kind: "assistant"; text: string }
-  | { kind: "tool"; name: string }
+  | { kind: "tool"; name: string; toolCallId?: string; status?: ToolStatus }
   | { kind: "proposal"; proposal: WSProposal };
 
 export type AgentStatus = "idle" | "running" | "error";
 export type ProposalOutcome = "applied" | "discarded";
+
+/** 欢迎页 / 加载中 / 三栏工作台 */
+export type Phase = "welcome" | "loading" | "studio";
+
+export interface ProjectErrorState {
+  message: string;
+  code: string;
+}
+
+export interface PendingProject {
+  kind: "create" | "open";
+  label: string;
+  /** 失败时回退到哪一态（从 studio 切工程失败回 studio；从欢迎页失败回 welcome） */
+  from: Phase;
+}
+
+export interface ChatSeed {
+  text: string;
+  seq: number;
+}
 
 export interface LocateRequest {
   path: string;
@@ -42,12 +83,28 @@ export interface LocateRequest {
 }
 
 interface AppState {
+  phase: Phase;
   project: string;
   entry: string;
   files: Record<string, FileBuffer>;
   activePath: string | null;
 
+  /** 工程列表（欢迎页 / TopBar 下拉） */
+  projectList: ProjectSummary[];
+  projectListLoaded: boolean;
+  /** 最近一次工程级错误（新建向导 / 欢迎页 / TopBar 显示，不关闭 modal） */
+  projectError: ProjectErrorState | null;
+  /** 正在创建/打开的目标工程 */
+  pendingProject: PendingProject | null;
+  /** DSL 补全/悬停目录（ready.catalog） */
+  catalog: DslCatalog | null;
+  /** model.yaml（设置面板编辑，save 走同一条写盘路径） */
+  manifest: ManifestBuffer | null;
+  manifestJustSaved: boolean;
+
   findings: Finding[];
+  /** findings 面板按 severity 筛选；null = 不筛选 */
+  findingsFilter: Severity | null;
   anchors: WSAnchors | null;
   model: ModelJson | undefined;
   summary: Record<string, number>;
@@ -62,46 +119,111 @@ interface AppState {
   agentStatus: AgentStatus;
   agentStatusMessage: string | undefined;
 
+  /** 可用模型列表（服务端 get_available_models） */
+  modelOptions: WSModelOption[];
+  /** 当前选中的模型（服务端 model_set / ready.model 确认） */
+  selectedModel: { provider: string; modelId: string } | null;
+
   connected: boolean;
   locate: LocateRequest | null;
+
+  /** 弹层/面板开关（TopBar / WelcomeScreen / CanvasPane 触发） */
+  newProjectOpen: boolean;
+  settingsOpen: boolean;
+  pasteOpen: boolean;
+  /** 填入 chat 输入框 + 聚焦（CTA / 示例 prompt 共用；seq 自增保证重复点击也生效） */
+  chatSeed: ChatSeed | null;
+  /** 聚焦 DSL 编辑器（seq 自增） */
+  editorFocusSeq: number;
 
   setActivePath: (path: string) => void;
   /** 编辑 → 标脏（savedText 不动） */
   setDraft: (path: string, text: string) => void;
   markSaved: (path: string) => void;
+  /** 新建 *.dbml 到 buffer（未写盘 → 脏；保存走 save） */
+  createFile: (path: string, text?: string) => void;
+  /** 向当前 entry buffer 末尾插入最小 Table 模板；返回插入的表名 */
+  insertTableTemplate: () => string | null;
+
   ingestReady: (msg: Extract<WSServerMessage, { type: "ready" }>) => void;
   applyCheckResult: (result: WSCheckResult) => void;
   requestLocate: (pos: WSAnchorPos | { path: string; line: number; column: number }) => void;
 
   addProposal: (p: WSProposal) => void;
   discardProposal: (id: string) => void;
+  /** 服务端 /clear 后清屏：chat/proposals/状态一并清空 */
+  clearChat: () => void;
   /**
-   * Apply 提案：sha256(当前 buffer) 与 baseHash 比对。
-   * 不一致返回 "stale"（不写入，UI 弹二次确认）；force=true 跳过比对强制应用。
-   * 成功只写 buffer（setDraft），写盘只走 save。
+   * Apply 提案：在当前 buffer 上重放结构化变更 `change`（避免多个提案互相覆盖；
+   * 无 `change` 的旧提案退回写入 newText），切到该文件 tab 并定位首个改动行；
+   * 写盘仍只走 save。返回错误文案（失败不一并吞掉），成功返回 null。
    */
-  applyProposal: (p: WSProposal, force?: boolean) => Promise<"ok" | "stale">;
+  applyProposal: (p: WSProposal) => string | null;
 
   pushChat: (item: ChatItem) => void;
   /** text_delta 流式追加：最后一条不是 assistant 就新开一条 */
   appendAssistantDelta: (content: string) => void;
   beginAssistant: () => void;
+  finishTool: (toolName: string, toolCallId: string | undefined, success: boolean) => void;
   setAgentStatus: (status: AgentStatus, message?: string) => void;
+  setModelOptions: (options: WSModelOption[]) => void;
+  setSelectedModel: (model: { provider: string; modelId: string } | null) => void;
   setConnected: (connected: boolean) => void;
+
+  setProjectList: (projects: ProjectSummary[]) => void;
+  enterWelcome: () => void;
+  beginProject: (kind: PendingProject["kind"], label: string) => void;
+  failProject: (err: ProjectErrorState) => void;
+  clearProjectError: () => void;
+
+  setNewProjectOpen: (open: boolean) => void;
+  setSettingsOpen: (open: boolean) => void;
+  setPasteOpen: (open: boolean) => void;
+  toggleFindingsFilter: (sev: Severity) => void;
+  setFindingsFilter: (sev: Severity | null) => void;
+  setManifestDraft: (text: string) => void;
+  markManifestSaved: (path: string) => void;
+  seedChat: (text: string) => void;
+  focusEditor: (path?: string) => void;
 }
 
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+/** 切换工程时重置的 per-project 状态；工厂函数保证每次新对象/新数组，避免跨工程复用可变引用 */
+function resetProjectState() {
+  return {
+    findings: [] as Finding[],
+    findingsFilter: null as Severity | null,
+    anchors: null as WSAnchors | null,
+    model: undefined as ModelJson | undefined,
+    summary: {} as Record<string, number>,
+    states: {} as Record<string, TriState>,
+    checkOk: false,
+    proposals: [] as WSProposal[],
+    handledProposals: {} as Record<string, ProposalOutcome>,
+    chat: [] as ChatItem[],
+    agentStatus: "idle" as AgentStatus,
+    agentStatusMessage: undefined as string | undefined,
+    locate: null as LocateRequest | null,
+    chatSeed: null as ChatSeed | null,
+  };
 }
 
 export const useStore = create<AppState>()((set, get) => ({
+  phase: "welcome",
   project: "",
   entry: "",
   files: {},
   activePath: null,
 
+  projectList: [],
+  projectListLoaded: false,
+  projectError: null,
+  pendingProject: null,
+  catalog: null,
+  manifest: null,
+  manifestJustSaved: false,
+
   findings: [],
+  findingsFilter: null,
   anchors: null,
   model: undefined,
   summary: {},
@@ -115,8 +237,17 @@ export const useStore = create<AppState>()((set, get) => ({
   agentStatus: "idle",
   agentStatusMessage: undefined,
 
+  modelOptions: [],
+  selectedModel: null,
+
   connected: false,
   locate: null,
+
+  newProjectOpen: false,
+  settingsOpen: false,
+  pasteOpen: false,
+  chatSeed: null,
+  editorFocusSeq: 0,
 
   setActivePath: (path) => set({ activePath: path }),
 
@@ -134,19 +265,65 @@ export const useStore = create<AppState>()((set, get) => ({
   markSaved: (path) =>
     set((s) => {
       const buf = s.files[path];
-      if (!buf) return s;
+      if (!buf) return {};
       return { files: { ...s.files, [path]: { text: buf.text, savedText: buf.text } } };
     }),
+
+  createFile: (path, text) =>
+    set((s) => {
+      if (s.files[path] !== undefined) return {};
+      return {
+        files: { ...s.files, [path]: { text: text ?? newDbmlFileText(path), savedText: "" } },
+        activePath: path,
+      };
+    }),
+
+  insertTableTemplate: () => {
+    const s = get();
+    const target = s.entry !== "" && s.files[s.entry] !== undefined ? s.entry : s.activePath;
+    if (target === null) return null;
+    const buf = s.files[target];
+    if (!buf) return null;
+
+    const existing = new Set<string>(Object.keys(s.anchors?.tables ?? {}));
+    for (const schema of s.model?.schemas ?? []) {
+      for (const t of schema.tables ?? []) existing.add(t.name);
+    }
+    let name = "new_table";
+    let i = 2;
+    while (existing.has(name)) {
+      name = `new_table_${i}`;
+      i++;
+    }
+    const sep = buf.text.endsWith("\n\n") ? "" : buf.text.endsWith("\n") ? "\n" : "\n\n";
+    s.setDraft(target, buf.text + sep + tableTemplate(name));
+    s.setActivePath(target);
+    return name;
+  },
 
   ingestReady: (msg) => {
     const files: Record<string, FileBuffer> = {};
     for (const f of msg.files) files[f.path] = { text: f.text, savedText: f.text };
+    const manifest: ManifestBuffer | null = msg.manifest
+      ? { path: msg.manifest.path, text: msg.manifest.text, savedText: msg.manifest.text }
+      : null;
     set({
+      ...resetProjectState(),
+      phase: "studio",
       project: msg.project,
       entry: msg.entry,
       files,
       activePath: files[msg.entry] ? msg.entry : (Object.keys(files)[0] ?? null),
       findings: msg.manifestFindings,
+      pendingProject: null,
+      projectError: null,
+      catalog: msg.catalog ?? null,
+      manifest,
+      manifestJustSaved: false,
+      newProjectOpen: false,
+      pasteOpen: false,
+      chat: (msg.chatHistory ?? []).map((h): ChatItem => h),
+      ...(msg.model !== undefined ? { selectedModel: msg.model } : {}),
     });
   },
 
@@ -178,15 +355,29 @@ export const useStore = create<AppState>()((set, get) => ({
   discardProposal: (id) =>
     set((s) => ({ handledProposals: { ...s.handledProposals, [id]: "discarded" } })),
 
-  applyProposal: async (p, force = false) => {
-    const buf = get().files[p.path];
-    // 文件不在 buffer（理论上 ready 会带全量文件）→ 无法比对，按 stale 处理不盲覆盖
-    if (!buf) return "stale";
-    const hash = await sha256Hex(buf.text);
-    if (hash !== p.baseHash && !force) return "stale";
-    get().setDraft(p.path, p.newText);
+  clearChat: () =>
+    set({
+      chat: [],
+      proposals: [],
+      handledProposals: {},
+      agentStatus: "idle",
+      agentStatusMessage: undefined,
+    }),
+
+  applyProposal: (p) => {
+    const prev = get().files[p.path]?.text ?? "";
+    let next = p.newText;
+    if (p.change) {
+      const r = applyDslOp(prev, p.change);
+      if (!r.ok) return r.error;
+      next = r.text;
+    }
+    get().setDraft(p.path, next);
+    // 刷新对应 DBML 文件：切到该 tab 并定位到首个改动行（编辑器随之更新）
+    const line = firstChangedLine(prev, next);
+    get().requestLocate({ path: p.path, line, column: 1 });
     set((s) => ({ handledProposals: { ...s.handledProposals, [p.id]: "applied" } }));
-    return "ok";
+    return null;
   },
 
   pushChat: (item) => set((s) => ({ chat: [...s.chat, item] })),
@@ -206,13 +397,121 @@ export const useStore = create<AppState>()((set, get) => ({
   beginAssistant: () =>
     set((s) => {
       const last = s.chat[s.chat.length - 1];
-      if (last && last.kind === "assistant") return s;
+      if (last && last.kind === "assistant") return {};
       return { chat: [...s.chat, { kind: "assistant", text: "" }] };
     }),
 
-  setAgentStatus: (status, message) => set({ agentStatus: status, agentStatusMessage: message }),
-  setConnected: (connected) => set({ connected }),
+  finishTool: (toolName, toolCallId, success) =>
+    set((s) => {
+      const status: ToolStatus = success ? "success" : "failure";
+      const chat = [...s.chat];
+      // 优先按 toolCallId 精确匹配；旧消息无 id 时回退到最后一个同名 tool 行
+      let idx = -1;
+      if (toolCallId !== undefined) {
+        for (let i = chat.length - 1; i >= 0; i--) {
+          const it = chat[i];
+          if (it && it.kind === "tool" && it.toolCallId === toolCallId) {
+            idx = i;
+            break;
+          }
+        }
+      }
+      if (idx < 0) {
+        for (let i = chat.length - 1; i >= 0; i--) {
+          const it = chat[i];
+          if (it && it.kind === "tool" && it.name === toolName) {
+            idx = i;
+            break;
+          }
+        }
+      }
+      if (idx < 0) return {};
+      const item = chat[idx];
+      if (!item || item.kind !== "tool") return {};
+      chat[idx] = { ...item, status };
+      return { chat };
+    }),
+
+  setAgentStatus: (status, message) =>
+    set({ agentStatus: status, agentStatusMessage: message }),
+
+  setModelOptions: (options) => set({ modelOptions: options }),
+  setSelectedModel: (selectedModel) => set({ selectedModel }),
+
+  setConnected: (connected) =>
+    set((s) => {
+      if (connected) return { connected: true };
+      if (s.phase === "studio")
+        return { connected: false, phase: "welcome", pendingProject: null };
+      if (s.phase === "loading")
+        return {
+          connected: false,
+          phase: s.pendingProject?.from ?? "welcome",
+          pendingProject: null,
+        };
+      return { connected: false };
+    }),
+
+  setProjectList: (projects) => set({ projectList: projects, projectListLoaded: true }),
+
+  enterWelcome: () => set({ phase: "welcome", pendingProject: null }),
+
+  beginProject: (kind, label) =>
+    set((s) => ({
+      phase: "loading",
+      pendingProject: {
+        kind,
+        label,
+        from: s.phase === "loading" ? (s.pendingProject?.from ?? "welcome") : s.phase,
+      },
+      projectError: null,
+    })),
+
+  failProject: (err) =>
+    set((s) => ({
+      phase: s.pendingProject?.from ?? s.phase,
+      pendingProject: null,
+      projectError: err,
+    })),
+
+  clearProjectError: () => set({ projectError: null }),
+
+  setNewProjectOpen: (open) => set({ newProjectOpen: open, projectError: null }),
+  setSettingsOpen: (open) => set({ settingsOpen: open }),
+  setPasteOpen: (open) => set({ pasteOpen: open }),
+
+  toggleFindingsFilter: (sev) =>
+    set((s) => ({ findingsFilter: s.findingsFilter === sev ? null : sev })),
+  setFindingsFilter: (sev) => set({ findingsFilter: sev }),
+
+  setManifestDraft: (text) =>
+    set((s) => (s.manifest ? { manifest: { ...s.manifest, text }, manifestJustSaved: false } : {})),
+
+  markManifestSaved: (path) =>
+    set((s) =>
+      s.manifest && s.manifest.path === path
+        ? { manifest: { ...s.manifest, savedText: s.manifest.text }, manifestJustSaved: true }
+        : {}
+    ),
+
+  seedChat: (text) =>
+    set((s) => ({ chatSeed: { text, seq: (s.chatSeed?.seq ?? 0) + 1 } })),
+
+  focusEditor: (path) =>
+    set((s) => ({
+      activePath: path !== undefined && s.files[path] !== undefined ? path : s.activePath,
+      editorFocusSeq: s.editorFocusSeq + 1,
+    })),
 }));
+
+/** 首个差异行（1-based）；相同则返回末行+1，供 Apply 后定位 */
+function firstChangedLine(before: string, after: string): number {
+  const a = before.replace(/\r\n?/g, "\n").split("\n");
+  const b = after.replace(/\r\n?/g, "\n").split("\n");
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return i + 1;
+  return n + 1;
+}
 
 /** 脏文件 path 列表（TopBar Save 按钮 / useWs debounce check 消费） */
 export function dirtyPaths(files: Record<string, FileBuffer>): string[] {
@@ -220,4 +519,17 @@ export function dirtyPaths(files: Record<string, FileBuffer>): string[] {
     const buf = files[p];
     return buf !== undefined && buf.text !== buf.savedText;
   });
+}
+
+/** 清单是否脏（设置面板 / 全部保存 / beforeunload 用） */
+export function manifestDirty(manifest: ManifestBuffer | null): boolean {
+  return manifest !== null && manifest.text !== manifest.savedText;
+}
+
+/** 是否存在任何未保存改动（DBML buffer 或 model.yaml） */
+export function hasUnsavedChanges(
+  files: Record<string, FileBuffer>,
+  manifest: ManifestBuffer | null
+): boolean {
+  return dirtyPaths(files).length > 0 || manifestDirty(manifest);
 }

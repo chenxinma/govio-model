@@ -7,12 +7,19 @@
  *   · tools 白名单只放 read + 三个 govio 工具：**Agent 不能绕开 draft 模型直接写盘**
  *     （edit/write/bash 不在白名单里），模型修改只能走 proposal → 用户 Apply。
  *   · 会话懒创建（首次 prompt 才建）：模型未配置时画布/校验链不受影响，chat 栏降级提示。
+ *   · 会话按工程隔离：目录 `.govio-model/sessions/<project-key>/`；打开工程时从该目录
+ *     最近会话文件回放历史到 chat（`loadProjectHistory`，不需要加载 pi 运行时/模型配置），
+ *     首次 prompt 时用 `SessionManager.continueRecent` 续写同一会话。
  */
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
 import type {
   AgentSession, ToolDefinition, DefaultResourceLoader, SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { REPO_ROOT } from "./project.ts";
+import type { Project } from "./project.ts";
+import type { WSChatHistoryItem } from "../shared/ws-protocol.ts";
 
 /** 治理约束注入（appendSystemPrompt）：draft 模型 + 三态纪律 + 工具用法 */
 const GOVIO_APPEND_SYSTEM_PROMPT = [
@@ -24,8 +31,136 @@ const GOVIO_APPEND_SYSTEM_PROMPT = [
 
 let session: AgentSession | null = null;
 let pending: Promise<AgentSession> | null = null;
+/** 会话代际：resetSession 自增，使切换前发起但未完成的 create 不落成单例 */
+let generation = 0;
 
-async function create(tools: ToolDefinition[]): Promise<AgentSession> {
+/** 工程专属 session 目录：仓库内用仓库相对路径做 key，仓库外用绝对路径 hash */
+export function projectSessionDir(project: Project): string {
+  const rel = relative(REPO_ROOT, project.dir).split("\\").join("/");
+  const inside = rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+  const key = inside
+    ? rel.replace(/[^a-zA-Z0-9._-]+/g, "__")
+    : "abs-" + createHash("sha256").update(project.dir).digest("hex").slice(0, 12);
+  return join(REPO_ROOT, ".govio-model", "sessions", key);
+}
+
+interface PiMessageLike {
+  role?: string;
+  content?: unknown;
+  toolName?: string;
+  isError?: boolean;
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((b) => (b && typeof b === "object" && (b as { type?: string }).type === "text"
+      ? String((b as { text?: unknown }).text ?? "")
+      : ""))
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** 去掉 ws-handler 注入的项目上下文前缀，回放出用户原文 */
+function stripContextPrefix(text: string): string {
+  return text.replace(/^\[govio-model · project [^\]]*\]\s*/, "");
+}
+
+/** 列出当前有效凭证的可用模型（模型选择器数据源） */
+export async function listAvailableModels() {
+  const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
+  const runtime = await ModelRuntime.create();
+  try {
+    const models = await runtime.getAvailable();
+    return models.map((m) => ({ provider: String(m.provider), modelId: m.id, name: m.name || m.id }));
+  } finally {
+    await runtime.dispose().catch(() => undefined);
+  }
+}
+
+/** 给已创建会话切换模型（不存在/无凭证时报错，由 ws-handler 回给前端） */
+export async function setSessionModel(provider: string, modelId: string): Promise<void> {
+  if (!session) throw new Error("会话尚未创建（先发一条消息或重新设置模型）");
+  const model = session.modelRuntime.getModel(provider, modelId);
+  if (!model) throw new Error(`Model not found: ${provider}/${modelId}`);
+  await session.setModel(model);
+}
+
+/** 当前会话使用的模型（未创建会话时 undefined） */
+export function currentSessionModel(): { provider: string; modelId: string } | undefined {
+  const m = session?.model;
+  return m ? { provider: String(m.provider), modelId: m.id } : undefined;
+}
+
+/** 读取工程最近一次 agent 会话并投影为 chat 历史（文件不存在/损坏返回 []） */
+export function loadProjectHistory(project: Project): WSChatHistoryItem[] {
+  const dir = projectSessionDir(project);
+  let files: string[];
+  try {
+    files = readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
+  } catch {
+    return [];
+  }
+  if (files.length === 0) return [];
+  const latest = files
+    .map((f) => ({ f, mtime: statSync(join(dir, f)).mtimeMs }))
+    .sort((a, b) => (b.mtime - a.mtime) || (a.f < b.f ? -1 : a.f > b.f ? 1 : 0))[0];
+  if (!latest) return [];
+
+  let raw: string;
+  try {
+    raw = readFileSync(join(dir, latest.f), "utf8");
+  } catch {
+    return [];
+  }
+
+  const out: WSChatHistoryItem[] = [];
+  for (const line of raw.split("\n")) {
+    if (line.trim() === "") continue;
+    let entry: { type?: string; message?: PiMessageLike };
+    try {
+      entry = JSON.parse(line) as { type?: string; message?: PiMessageLike };
+    } catch {
+      continue;
+    }
+    if (entry.type !== "message" || !entry.message) continue;
+    const m = entry.message;
+    if (m.role === "user") {
+      const text = stripContextPrefix(textOf(m.content)).trim();
+      if (text !== "") out.push({ kind: "user", text });
+    } else if (m.role === "assistant") {
+      const text = textOf(m.content).trim();
+      if (text !== "") out.push({ kind: "assistant", text });
+    } else if (m.role === "toolResult" && typeof m.toolName === "string") {
+      out.push({ kind: "tool", name: m.toolName, ...(m.isError ? { status: "failure" as const } : { status: "success" as const }) });
+    }
+  }
+  return out;
+}
+
+/** 清空工程会话上下文：把顶层 *.jsonl 移到 archive/（不再被 loadProjectHistory 选中，留痕不删） */
+export function archiveProjectHistory(project: Project): void {
+  const dir = projectSessionDir(project);
+  let files: string[];
+  try {
+    files = readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
+  } catch {
+    return;
+  }
+  if (files.length === 0) return;
+  const archive = join(dir, "archive");
+  mkdirSync(archive, { recursive: true });
+  for (const f of files) {
+    try {
+      renameSync(join(dir, f), join(archive, f));
+    } catch {
+      // 单个文件归档失败不阻断其余清理
+    }
+  }
+}
+
+async function create(tools: ToolDefinition[], project: Project, gen: number, modelSpec?: { provider: string; modelId: string }): Promise<AgentSession> {
   // 动态 import：pi 运行时只在首次 prompt 时加载（dev/serve 启动不等模型配置）。
   // cwd 固定仓库根：dev 形态下 vite 的 cwd 是 web/，不能用 process.cwd()。
   const {
@@ -41,7 +176,8 @@ async function create(tools: ToolDefinition[]): Promise<AgentSession> {
     appendSystemPrompt: [GOVIO_APPEND_SYSTEM_PROMPT],
   });
   await resourceLoader.reload();
-  const sessionManager = SessionManager.create(cwd, join(cwd, ".govio-model", "sessions"));
+  // 续写该工程最近一次会话（没有则新建）；session 文件按工程目录隔离
+  const sessionManager = SessionManager.continueRecent(cwd, projectSessionDir(project));
   const { session: s } = await createAgentSession({
     cwd,
     resourceLoader,
@@ -50,19 +186,48 @@ async function create(tools: ToolDefinition[]): Promise<AgentSession> {
     // 白名单：read（看工程文件）+ 三个 govio 工具；写盘类工具一律不给
     tools: ["read", "govio_upsert_table", "govio_set_metadata", "govio_remove_table"],
   });
-  session = s;
+  if (gen === generation) session = s;
+  if (modelSpec) {
+    const model = s.modelRuntime.getModel(modelSpec.provider, modelSpec.modelId);
+    if (model) {
+      try {
+        await s.setModel(model);
+      } catch {
+        // 记忆的模型不可用（凭证变更）→ 保留会话默认模型，不阻塞建模
+      }
+    }
+  }
   return s;
 }
 
-export async function getOrCreateSession(tools: ToolDefinition[]): Promise<AgentSession> {
+export async function getOrCreateSession(
+  tools: ToolDefinition[],
+  project: Project,
+  modelSpec?: { provider: string; modelId: string }
+): Promise<AgentSession> {
   if (session) return session;
-  pending ??= create(tools).catch((e) => {
-    pending = null; // 创建失败允许下次重试（模型配置补上后）
+  if (pending) return pending;
+  const gen = generation;
+  const created = create(tools, project, gen, modelSpec);
+  const tracked = created.catch((e) => {
+    // 创建失败允许下次重试（模型配置补上后）；代际变了不覆盖新 pending
+    if (gen === generation && pending === tracked) pending = null;
     throw e;
   });
-  return pending;
+  pending = tracked;
+  return tracked;
 }
 
 export function getSession(): AgentSession | null {
   return session;
+}
+
+/**
+ * 丢弃会话单例（切换/新建工程时调用）：下次 prompt 按当前工程上下文重建（续写该工程最近会话）。
+ * 旧会话对象由 ws-handler 取消订阅后交给 GC；不阻塞切换。
+ */
+export function resetSession(): void {
+  generation++;
+  session = null;
+  pending = null;
 }

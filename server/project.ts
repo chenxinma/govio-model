@@ -1,26 +1,60 @@
 /**
- * 工程装载（serve 启动时一次）：model.yaml → manifest + 闭包文件清单 + 保存守卫。
+ * 工程装载 + 工程管理（列表 / 新建 / 打开）：model.yaml → manifest + 闭包文件清单 + 保存守卫。
  *
  * 路径纪律：manifest 的 inputs.entry 是**仓库根相对**路径（样例：models/sample/main.dbml），
  * 服务端 cwd = 仓库根；对外（ws / 工具参数）一律用工程相对路径，落盘前经 resolveInProject 守卫。
+ *
+ * 工程管理（studio 欢迎页 / 新建 / 切换）：
+ *   · 唯一来源 = 扫描 `models/<slug>/model.yaml`（不维护 recent.json / 排序字段；按 name 排序，确定性）；
+ *   · 新建目录固定 `models/<slug>`（slug 由 name 规范化；重名报错不覆盖）；
+ *   · 打开仅允许 `models/*` 直接子目录（resolve + realpath 前缀检查，防 `..` 与符号链接越界）。
+ *   · 新建的 model.yaml 键序固定、LF、无时间戳（A1 确定性）；校验失败回滚刚创建的目录。
  */
-import { existsSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import {
+  existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadManifest } from "../src/project/manifest.ts";
 import type { ModelManifest } from "../src/project/manifest.ts";
-import { collectSources } from "../src/dsl/parse.ts";
+import { collectSources, parseModel } from "../src/dsl/parse.ts";
 import type { DslSource } from "../src/dsl/types.ts";
 import type { Finding } from "../src/dsl/types.ts";
+import type { NewProjectSource, ProjectSummary } from "../shared/ws-protocol.ts";
 
 export interface Project {
   /** 工程目录绝对路径（model.yaml 所在） */
   dir: string;
   manifestPath: string;
   manifest: ModelManifest;
-  /** 仓库根相对的入口路径（manifest.inputs.entry 原样） */
+  /** 仓库根相对的入口路径（manifest.inputs.entry 原样；entry 归一后可能为绝对路径） */
   entry: string;
   manifestFindings: Finding[];
+}
+
+/** 仓库根（server/ 的上一级）；serve 与工具解析相对路径都用它 */
+export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+/** 允许的工程根目录：`models/`（list / create / open 的唯一合法范围） */
+export const MODELS_ROOT = resolve(REPO_ROOT, "models");
+
+/** 工程管理失败（ws-handler 映射成 `project_error`，code 见 shared/ws-protocol.ts） */
+export class ProjectError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "ProjectError";
+    this.code = code;
+  }
+}
+
+const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const toPosix = (p: string): string => p.split("\\").join("/");
+
+/** 清单路径对外形态：仓库内用仓库根相对 POSIX（models/x/model.yaml），仓库外用绝对 POSIX */
+export function manifestClientPath(manifestPath: string): string {
+  const rel = toPosix(relative(REPO_ROOT, manifestPath));
+  if (rel !== "" && !rel.startsWith("..") && !rel.startsWith("/") && !/^[A-Za-z]:/.test(rel)) return rel;
+  return toPosix(manifestPath);
 }
 
 export function loadProject(dirArg: string): Project {
@@ -44,12 +78,16 @@ export function loadProject(dirArg: string): Project {
     manifest = { ...manifest, inputs: { ...manifest.inputs, entry } };
   }
 
+  // 加载期 findings 的 path 统一成对外形态，与 ready.manifest.path / 设置面板过滤规则对齐
+  const displayManifestPath = manifestClientPath(manifestPath);
   return {
     dir,
     manifestPath,
     manifest,
     entry,
-    manifestFindings: loaded.findings,
+    manifestFindings: loaded.findings.map((f) =>
+      f.path === manifestPath ? { ...f, path: displayManifestPath } : f
+    ),
   };
 }
 
@@ -58,8 +96,246 @@ export function projectSources(project: Project): DslSource[] {
   return collectSources(project.entry);
 }
 
-/** 仓库根（server/ 的上一级）；serve 与工具解析相对路径都用它 */
-export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+/**
+ * 扫描 `models/<slug>/model.yaml` 列出工程（唯一来源，不维护登记文件）。
+ * `dir` 统一为仓库根相对 POSIX 路径（`models/<slug>`）；按 `name` 排序（同 name 按 dir）。
+ * 清单不可读/非法的目录跳过（不猜默认值，不影响其余工程）。
+ */
+export function listProjects(): ProjectSummary[] {
+  let entries: string[];
+  try {
+    entries = readdirSync(MODELS_ROOT).sort();
+  } catch {
+    return [];
+  }
+  const out: ProjectSummary[] = [];
+  for (const folder of entries) {
+    const abs = join(MODELS_ROOT, folder);
+    const manifestPath = join(abs, "model.yaml");
+    try {
+      if (!statSync(abs).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    if (!existsSync(manifestPath)) continue;
+    // 符号链接越界（models/x -> 外部目录）不进列表，与 openProject 守卫一致
+    if (!isDirectModelsChild(abs)) continue;
+    const loaded = loadManifest(manifestPath);
+    if (!loaded.manifest) continue;
+    out.push({
+      name: loaded.manifest.name,
+      dir: `models/${folder}`,
+      entry: loaded.manifest.inputs.entry,
+    });
+  }
+  out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
+  return out;
+}
+
+/** 模型名 → 目录 slug（小写、非 ASCII 字母数字折成 `-`）；空串 = 无法规范化 */
+export function projectSlug(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export interface CreateProjectInput {
+  name: string;
+  entry: string;
+  source: NewProjectSource;
+}
+
+/**
+ * 新建工程：固定写到 `models/<slug>`（重名报错不覆盖），写 model.yaml + 入口 DBML。
+ * 校验（manifest 加载 + 入口 DBML 解析）失败时回滚刚创建的目录并抛 ProjectError。
+ */
+export function createProject(input: CreateProjectInput): Project {
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  if (name === "" || /[\r\n]/.test(name))
+    throw new ProjectError("PROJECT_NAME_INVALID", "工程名不能为空，且不能含换行");
+  const slug = projectSlug(name);
+  if (slug === "")
+    throw new ProjectError(
+      "PROJECT_NAME_INVALID",
+      `工程名无法规范化为目录名（需含 ASCII 字母或数字）：${JSON.stringify(name)}`
+    );
+
+  const entry = normalizeEntry(input.entry);
+  const source = normalizeSource(input.source);
+
+  const projectDir = join(MODELS_ROOT, slug);
+  const dirRel = `models/${slug}`;
+  if (existsSync(projectDir))
+    throw new ProjectError("PROJECT_EXISTS", `工程目录已存在，拒绝覆盖：${dirRel}`);
+  mkdirSync(MODELS_ROOT, { recursive: true });
+
+  let created = false;
+  try {
+    try {
+      mkdirSync(projectDir);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "EEXIST")
+        throw new ProjectError("PROJECT_EXISTS", `工程目录已存在，拒绝覆盖：${dirRel}`);
+      throw e;
+    }
+    created = true;
+
+    const entryAbs = resolve(projectDir, entry);
+    const dirPrefix = projectDir.endsWith(sep) ? projectDir : projectDir + sep;
+    if (entryAbs === projectDir || !entryAbs.startsWith(dirPrefix))
+      throw new ProjectError("PROJECT_ENTRY_INVALID", `入口文件越出工程目录：${input.entry}`);
+    mkdirSync(dirname(entryAbs), { recursive: true });
+
+    const entryRel = `${dirRel}/${entry}`;
+    writeFileSync(join(projectDir, "model.yaml"), renderManifestYaml(name, entryRel), "utf8");
+    writeFileSync(
+      entryAbs,
+      source.kind === "blank" ? renderBlankEntry(name) : source.text,
+      "utf8"
+    );
+
+    let project: Project;
+    try {
+      project = loadProject(projectDir);
+    } catch (e) {
+      throw new ProjectError("PROJECT_LOAD_FAILED", `新建工程校验失败：${errMsg(e)}`);
+    }
+    const parsed = parseModel(projectSources(project), project.entry);
+    if (!parsed.ok)
+      throw new ProjectError(
+        "PROJECT_LOAD_FAILED",
+        `入口 DBML 解析失败：${formatFindings(parsed.findings)}`
+      );
+    return project;
+  } catch (e) {
+    if (created) rmSync(projectDir, { recursive: true, force: true });
+    if (e instanceof ProjectError) throw e;
+    throw new ProjectError("PROJECT_CREATE_FAILED", `新建工程失败：${errMsg(e)}`);
+  }
+}
+
+/**
+ * 打开已有工程：仅允许 `models/*` 直接子目录（`..` / 绝对路径越界 / 符号链接逃逸一律拒绝）。
+ * 目录不存在或缺 model.yaml → PROJECT_NOT_FOUND；清单加载失败 → PROJECT_LOAD_FAILED。
+ */
+export function openProject(dirArg: string): Project {
+  if (typeof dirArg !== "string" || dirArg.trim() === "")
+    throw new ProjectError("PROJECT_OUT_OF_SCOPE", "project_open 拒绝：工程目录不能为空");
+  const raw = dirArg.trim().split("\\").join("/");
+  const abs = resolve(REPO_ROOT, raw);
+  const rel = toPosix(relative(REPO_ROOT, abs));
+  const segs = rel.split("/");
+  if (
+    segs.length !== 2 || segs[0] !== "models" ||
+    segs[1] === undefined || segs[1] === "" || segs[1] === "." || segs[1] === ".."
+  )
+    throw new ProjectError("PROJECT_OUT_OF_SCOPE", `project_open 拒绝：${dirArg} 不在 models/* 工程目录内`);
+
+  if (!isDirectModelsChild(abs))
+    throw new ProjectError("PROJECT_OUT_OF_SCOPE", `project_open 拒绝：${dirArg} 解析后不在 models/* 工程目录内`);
+  if (!existsSync(join(abs, "model.yaml")))
+    throw new ProjectError("PROJECT_NOT_FOUND", `工程不存在（缺 model.yaml）：${rel}`);
+  try {
+    return loadProject(abs);
+  } catch (e) {
+    throw new ProjectError("PROJECT_LOAD_FAILED", `工程加载失败：${errMsg(e)}`);
+  }
+}
+
+/** resolve + realpath 双检查：abs 必须是 MODELS_ROOT 的直接子目录（防符号链接逃逸） */
+function isDirectModelsChild(abs: string): boolean {
+  let realModels: string;
+  let realAbs: string;
+  try {
+    realModels = realpathSync(MODELS_ROOT);
+    realAbs = realpathSync(abs);
+  } catch {
+    return false;
+  }
+  const realRel = toPosix(relative(realModels, realAbs));
+  if (realRel === "" || isAbsolute(realRel) || realRel.startsWith("..") || realRel.includes("/")) return false;
+  return realRel !== "." && realRel !== "..";
+}
+
+function normalizeEntry(entryArg: string): string {
+  if (typeof entryArg !== "string")
+    throw new ProjectError("PROJECT_ENTRY_INVALID", "entry 必须是入口文件名（如 main.dbml）");
+  const entry = entryArg.trim().split("\\").join("/");
+  const segs = entry.split("/");
+  if (
+    entry === "" || entry.startsWith("/") || /^[A-Za-z]:/.test(entry) || entry.includes("\0") ||
+    segs.some((s) => s === "" || s === "." || s === "..")
+  )
+    throw new ProjectError("PROJECT_ENTRY_INVALID", `入口文件路径非法：${JSON.stringify(entryArg)}`);
+  if (!entry.endsWith(".dbml"))
+    throw new ProjectError("PROJECT_ENTRY_INVALID", `入口文件名须以 .dbml 结尾：${entry}`);
+  return entry;
+}
+
+function normalizeSource(source: NewProjectSource): NewProjectSource {
+  const raw = source as unknown;
+  if (typeof raw === "object" && raw !== null) {
+    const rec = raw as Record<string, unknown>;
+    if (rec.kind === "blank") return { kind: "blank" };
+    if (rec.kind === "dbml" && typeof rec.text === "string") return { kind: "dbml", text: rec.text };
+  }
+  throw new ProjectError(
+    "PROJECT_SOURCE_INVALID",
+    'source 仅支持 {kind:"blank"} 或 {kind:"dbml", text:string}（不支持 SQL DDL）'
+  );
+}
+
+/** YAML 标量：安全 plain 不加引号（与样例对齐），歧义/特殊字符用 JSON 双引号（仍是合法 YAML） */
+function yamlScalar(value: string): string {
+  const plainSafe = /^[A-Za-z][A-Za-z0-9_./-]*$/;
+  const ambiguous = ["true", "false", "null", "yes", "no", "on", "off", "~"].includes(value.toLowerCase()) ||
+    /^[-+]?[0-9._]+$/.test(value);
+  return plainSafe.test(value) && !ambiguous ? value : JSON.stringify(value);
+}
+
+/** 新建 model.yaml：键序固定、LF、无时间戳（A1）；字段与 models/sample/model.yaml 对齐 */
+function renderManifestYaml(name: string, entryRel: string): string {
+  return [
+    "# 模型工程清单（govio-model studio 新建；键序固定 / LF / 无时间戳）",
+    `name: ${yamlScalar(name)}`,
+    'version: "1.0.0"',
+    "paradigm: 3nf",
+    "lifecycle_state: draft",
+    "",
+    "inputs:",
+    `  entry: ${yamlScalar(entryRel)}`,
+    "  materials: []",
+    "  tds_source: null",
+    "",
+    "checks: default",
+    "",
+    "gate:",
+    "  mode: strict",
+    "  block_on: [error]",
+    "  scorecard_thresholds: null",
+    "",
+  ].join("\n");
+}
+
+/** blank 来源的入口 DBML：仅注释头（可 parse，0 表） */
+function renderBlankEntry(name: string): string {
+  return [
+    `// ${name} 模型入口（govio-model studio 新建）`,
+    "//",
+    "// 在此写 DBML 的 Table / Ref 定义；空文件 check 返回 0 表。",
+    "",
+  ].join("\n");
+}
+
+function formatFindings(findings: Finding[]): string {
+  return findings
+    .slice(0, 5)
+    .map((f) => `${f.code} @ ${f.path}:${f.line}:${f.column} ${f.message}`)
+    .join("；");
+}
 
 /**
  * 保存守卫：工程相对路径 → 绝对路径；越出工程目录返回 null（防路径穿越）。

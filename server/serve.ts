@@ -3,6 +3,9 @@
  *
  * dev：vite（5173）把 /ws 代理到本端口；prod：`npm run serve` 直接开本端口。
  * 用法：node server/serve.ts [--project models/sample] [--port 5175]
+ *
+ * `--project` 可选（§9 裁决 #5）：不带时**不 loadProject**，直接进欢迎态
+ * （无当前工程，等待客户端 project_create / project_open）；带了则行为与原先一致。
  */
 import { createServer } from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
@@ -20,7 +23,7 @@ const argOf = (name: string, dflt: string): string => {
   const v = i >= 0 ? argv[i + 1] : undefined;
   return v === undefined ? dflt : v;
 };
-const PROJECT = argOf("project", "models/sample");
+const PROJECT = argOf("project", "");
 const PORT = Number(argOf("port", "5175"));
 
 const MIME: Record<string, string> = {
@@ -52,9 +55,12 @@ function serveStatic(req: import("node:http").IncomingMessage, res: import("node
   createReadStream(file).pipe(res);
 }
 
-const project = loadProject(PROJECT);
+const project = PROJECT ? loadProject(PROJECT) : null;
 const server = createServer(serveStatic);
 setupWebSocket(server, project);
 server.listen(PORT, () => {
-  console.log(`[serve] govio-model studio → http://localhost:${PORT}（project: ${project.manifest.name} · entry: ${project.entry}）`);
+  const desc = project
+    ? `project: ${project.manifest.name} · entry: ${project.entry}`
+    : "欢迎态：无当前工程（等待 project_create / project_open）";
+  console.log(`[serve] govio-model studio → http://localhost:${PORT}（${desc}）`);
 });

@@ -6,17 +6,35 @@
  *   · `save` 是**唯一写盘路径**（resolveInProject 守卫防穿越）；
  *   · Agent 事件（流式文本 / tool 行 / proposal）广播给所有连接；
  *   · 未知/非法客户端消息回 error、连接不断（契约的容忍规则）。
+ *
+ * 工程管理（studio 欢迎页 / 新建 / 切换）：
+ *   · 当前工程是可变状态（启动时 `--project` 可空）；无当前工程时连接**不发 ready**，
+ *     客户端以「已连接但无 ready」进入欢迎态并拉 `project_list`；不另立 welcome 消息；
+ *   · `project_create` / `project_open` 成功后切当前工程、清空 lastDrafts、重置 agent 会话，
+ *     并广播新的 `ready`（含 `catalog`）；
+ *   · 无工程时 check/save/prompt 回 `project_error`（code=PROJECT_NONE），工具闭包读当前工程。
  */
 import type { IncomingMessage, Server } from "node:http";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { projectSources, resolveInProject } from "./project.ts";
+import { phase1Keys } from "../src/dsl/metadata.ts";
+import { loadNamingPack } from "../src/semantics/naming-pack.ts";
+import {
+  createProject, listProjects, manifestClientPath, openProject, projectSources, resolveInProject,
+  ProjectError, REPO_ROOT,
+} from "./project.ts";
 import type { Project } from "./project.ts";
 import { runCheck } from "./check-bridge.ts";
 import { buildGovioTools } from "./tools.ts";
-import { getOrCreateSession } from "./agent.ts";
-import type { WSClientMessage, WSServerMessage } from "../shared/ws-protocol.ts";
+import {
+  archiveProjectHistory, currentSessionModel, getOrCreateSession, getSession, listAvailableModels,
+  loadProjectHistory, resetSession, setSessionModel,
+} from "./agent.ts";
+import type {
+  DslCatalog, NewProjectSource, WSClientMessage, WSServerMessage,
+} from "../shared/ws-protocol.ts";
 
 export interface SetupWebSocketOptions {
   /**
@@ -28,12 +46,43 @@ export interface SetupWebSocketOptions {
   destroyForeignUpgrades?: boolean;
 }
 
-export function setupWebSocket(server: Server, project: Project, opts: SetupWebSocketOptions = {}): void {
+/** 单色会话状态：当前工程 + 最近一次 check 的 drafts（工具提案以它为基底） */
+interface StudioState {
+  project: Project | null;
+  lastDrafts: Record<string, string>;
+  /** 用户指定的模型（跨会话/工程保留；下次创建会话时应用） */
+  selectedModel?: { provider: string; modelId: string };
+}
+
+/** 配置包缺失时的类型补全兜底（确定性静态列表；正常路径读 config/naming.default.yaml） */
+const FALLBACK_TYPE_HINTS = [
+  "int", "bigint", "varchar", "decimal", "text", "date", "timestamp", "boolean", "uuid", "jsonb",
+];
+
+/** DSL 目录：metadataKeys 只下发一期键（phase1Keys；hint=doc），typeHints 来自默认规范包 types.allowed */
+function buildCatalog(): DslCatalog {
+  const metadataKeys = phase1Keys().map((d) => ({
+    key: d.key,
+    targets: [...d.targets],
+    valueType: d.valueType,
+    ...(d.doc ? { hint: d.doc } : {}),
+  }));
+  const pack = loadNamingPack(join(REPO_ROOT, "config", "naming.default.yaml"));
+  const typeHints = pack.types.allowed.length > 0 ? [...pack.types.allowed] : [...FALLBACK_TYPE_HINTS];
+  return { metadataKeys, typeHints };
+}
+
+export function setupWebSocket(server: Server, project: Project | null, opts: SetupWebSocketOptions = {}): void {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
   const sockets = new Set<WebSocket>();
-  /** 最近一次 check 带来的 drafts：工具提案以它为基底（客户端 debounce 300ms 同步） */
-  let lastDrafts: Record<string, string> = {};
-  let subscribed = false;
+  const state: StudioState = { project, lastDrafts: {} };
+  let catalogCache: DslCatalog | null = null;
+  const getCatalog = (): DslCatalog => (catalogCache ??= buildCatalog());
+  const currentModel = (): { provider: string; modelId: string } | undefined =>
+    currentSessionModel() ?? state.selectedModel;
+
+  let subscribedFor: AgentSession | null = null;
+  let unsubscribeSession: (() => void) | null = null;
 
   const send = (ws: WebSocket, msg: WSServerMessage): void => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
@@ -42,19 +91,76 @@ export function setupWebSocket(server: Server, project: Project, opts: SetupWebS
     for (const ws of sockets) send(ws, msg);
   };
 
+  const manifestForClient = (p: Project): { path: string; text: string } | null => {
+    try {
+      return { path: manifestClientPath(p.manifestPath), text: readFileSync(p.manifestPath, "utf8") };
+    } catch {
+      return null;
+    }
+  };
+
+  const readyMessage = (p: Project): WSServerMessage => {
+    const manifest = manifestForClient(p);
+    const model = currentModel();
+    return {
+      type: "ready",
+      project: p.manifest.name,
+      entry: p.entry,
+      files: projectSources(p).map((s) => ({ path: s.path, text: s.text })),
+      manifestFindings: p.manifestFindings,
+      catalog: getCatalog(),
+      chatHistory: loadProjectHistory(p),
+      ...(manifest !== null ? { manifest } : {}),
+      ...(model !== undefined ? { model } : {}),
+    };
+  };
+
+  const sendProjectError = (ws: WebSocket, e: unknown, fallbackCode: string): void => {
+    if (e instanceof ProjectError) {
+      send(ws, { type: "project_error", code: e.code, message: e.message });
+      return;
+    }
+    send(ws, {
+      type: "project_error",
+      code: fallbackCode,
+      message: e instanceof Error ? e.message : String(e),
+    });
+  };
+
+  /** 切换/新建成功：停旧会话 → 改当前工程 → 清 drafts → 重置 agent 会话 → 广播 ready */
+  const switchProject = (next: Project): void => {
+    // 旧会话若仍在 streaming，先 abort：避免它继续向新工程推 proposal
+    const old = getSession();
+    if (old?.isStreaming) void old.abort().catch(() => undefined);
+    state.project = next;
+    state.lastDrafts = {};
+    resetSession();
+    unsubscribeSession?.();
+    unsubscribeSession = null;
+    subscribedFor = null;
+    broadcast(readyMessage(next));
+  };
+
   const tools: ToolDefinition[] = buildGovioTools({
-    project,
-    getDrafts: () => lastDrafts,
-    runCheck: (drafts) => runCheck(project, drafts),
+    getProject: () => state.project,
+    getDrafts: () => state.lastDrafts,
+    runCheck: (drafts) => {
+      const p = state.project;
+      if (!p) throw new Error("当前没有打开的工程");
+      return runCheck(p, drafts);
+    },
     pushProposal: (proposal) => broadcast({ type: "proposal", proposal }),
   });
 
-  /** 会话事件 → 广播；只订阅一次（会话单例） */
+  /** 会话事件 → 广播；会话每次重建（切换工程）重新订阅，旧会话先退订 */
   async function ensureSession(): Promise<AgentSession> {
-    const s = await getOrCreateSession(tools);
-    if (!subscribed) {
-      subscribed = true;
-      s.subscribe((event) => {
+    const p = state.project;
+    if (!p) throw new Error("当前没有打开的工程");
+    const s = await getOrCreateSession(tools, p, state.selectedModel);
+    if (subscribedFor !== s) {
+      unsubscribeSession?.();
+      subscribedFor = s;
+      unsubscribeSession = s.subscribe((event) => {
         switch (event.type) {
           case "agent_start":
             broadcast({ type: "agent_start" });
@@ -99,13 +205,8 @@ export function setupWebSocket(server: Server, project: Project, opts: SetupWebS
 
   wss.on("connection", (ws: WebSocket) => {
     sockets.add(ws);
-    send(ws, {
-      type: "ready",
-      project: project.manifest.name,
-      entry: project.entry,
-      files: projectSources(project).map((s) => ({ path: s.path, text: s.text })),
-      manifestFindings: project.manifestFindings,
-    });
+    // 有当前工程才发 ready；无工程（无参启动）不发 → 客户端进欢迎态（见协议注释）
+    if (state.project) send(ws, readyMessage(state.project));
 
     ws.on("message", (data: Buffer | string) => {
       let msg: WSClientMessage;
@@ -115,7 +216,7 @@ export function setupWebSocket(server: Server, project: Project, opts: SetupWebS
         send(ws, { type: "error", message: "ws 消息不是合法 JSON" });
         return;
       }
-      if (typeof (msg as { type?: unknown }).type !== "string") {
+      if (msg === null || typeof msg !== "object" || typeof (msg as { type?: unknown }).type !== "string") {
         send(ws, { type: "error", message: "ws 消息缺 type" });
         return;
       }
@@ -126,20 +227,60 @@ export function setupWebSocket(server: Server, project: Project, opts: SetupWebS
     function handle(msg: WSClientMessage): void {
       switch (msg.type) {
         case "hello":
-          break; // ready 已在连接时发过
+          break; // 有工程时 ready 已在连接时发过；无工程不发 ready（客户端走 project_list）
+        case "project_list": {
+          try {
+            send(ws, { type: "project_list_result", projects: listProjects() });
+          } catch (e) {
+            sendProjectError(ws, e, "PROJECT_LIST_FAILED");
+          }
+          break;
+        }
+        case "project_create": {
+          try {
+            const next = createProject({
+              name: msg.name,
+              entry: msg.entry,
+              source: msg.source as NewProjectSource,
+            });
+            switchProject(next);
+          } catch (e) {
+            sendProjectError(ws, e, "PROJECT_CREATE_FAILED");
+          }
+          break;
+        }
+        case "project_open": {
+          try {
+            const next = openProject(msg.dir);
+            switchProject(next);
+          } catch (e) {
+            sendProjectError(ws, e, "PROJECT_LOAD_FAILED");
+          }
+          break;
+        }
         case "check": {
+          const p = state.project;
+          if (!p) {
+            send(ws, { type: "project_error", code: "PROJECT_NONE", message: "当前没有打开的工程" });
+            break;
+          }
           if (process.env.GOVIIO_DEBUG)
             console.error(`[ws] check drafts keys=${JSON.stringify(Object.keys(msg.drafts))}`);
-          lastDrafts = { ...msg.drafts };
+          state.lastDrafts = { ...msg.drafts };
           try {
-            send(ws, { type: "check_result", result: runCheck(project, msg.drafts) });
+            send(ws, { type: "check_result", result: runCheck(p, msg.drafts) });
           } catch (e) {
             send(ws, { type: "error", message: `check 失败：${e instanceof Error ? e.message : String(e)}` });
           }
           break;
         }
         case "save": {
-          const abs = resolveInProject(project, msg.path);
+          const p = state.project;
+          if (!p) {
+            send(ws, { type: "project_error", code: "PROJECT_NONE", message: "当前没有打开的工程" });
+            break;
+          }
+          const abs = resolveInProject(p, msg.path);
           if (!abs) {
             send(ws, { type: "error", message: `save 拒绝：${msg.path} 越出工程目录` });
             break;
@@ -149,12 +290,17 @@ export function setupWebSocket(server: Server, project: Project, opts: SetupWebS
           break;
         }
         case "prompt": {
+          const p = state.project;
+          if (!p) {
+            send(ws, { type: "project_error", code: "PROJECT_NONE", message: "当前没有打开的工程" });
+            break;
+          }
           void (async () => {
             try {
               const s = await ensureSession();
               send(ws, { type: "chat_status", status: "running" });
               // 项目上下文一行随 prompt 入上下文（audit 留痕在 transcript 里，不另立机制）
-              const context = `[govio-model · project ${project.manifest.name} · entry ${project.entry}] ${msg.text}`;
+              const context = `[govio-model · project ${p.manifest.name} · entry ${p.entry}] ${msg.text}`;
               if (s.isStreaming) await s.steer(context);
               else await s.prompt(context);
             } catch (e) {
@@ -163,9 +309,71 @@ export function setupWebSocket(server: Server, project: Project, opts: SetupWebS
           })();
           break;
         }
-        case "abort":
-          void getOrCreateSession(tools).then((s) => s.abort()).catch(() => undefined);
+        case "abort": {
+          // 不为了 abort 懒建会话（无工程/未用过 chat 时无会话可中止）
+          const s = getSession();
+          if (s) void s.abort().catch(() => undefined);
           break;
+        }
+        case "clear": {
+          const p = state.project;
+          if (!p) {
+            sendProjectError(ws, new ProjectError("PROJECT_NONE", "当前没有打开的工程"), "PROJECT_NONE");
+            break;
+          }
+          // 清空当前会话上下文：中止在跑会话 → 丢弃单例 → 归档旧会话文件 → 广播清屏
+          const old = getSession();
+          if (old?.isStreaming) void old.abort().catch(() => undefined);
+          resetSession();
+          unsubscribeSession?.();
+          unsubscribeSession = null;
+          subscribedFor = null;
+          archiveProjectHistory(p);
+          state.lastDrafts = {};
+          broadcast({ type: "chat_cleared" });
+          broadcast({ type: "chat_status", status: "idle" });
+          break;
+        }
+        case "get_available_models": {
+          void listAvailableModels()
+            .then((models) => {
+              const cm = currentModel();
+              send(ws, { type: "available_models", models, ...(cm !== undefined ? { current: cm } : {}) });
+            })
+            .catch((e: unknown) => {
+              send(ws, {
+                type: "error",
+                message: `读取可用模型失败：${e instanceof Error ? e.message : String(e)}`,
+              });
+            });
+          break;
+        }
+        case "set_model": {
+          const p = state.project;
+          if (!p) {
+            sendProjectError(ws, new ProjectError("PROJECT_NONE", "当前没有打开的工程"), "PROJECT_NONE");
+            break;
+          }
+          const { provider, modelId } = msg;
+          if (typeof provider !== "string" || typeof modelId !== "string" || provider === "" || modelId === "") {
+            send(ws, { type: "error", message: "set_model 需要 provider 与 modelId" });
+            break;
+          }
+          void (async () => {
+            try {
+              state.selectedModel = { provider, modelId };
+              // 会话未创建时只记住选择（下次建会话应用），避免仅切换模型就加载 pi 运行时
+              if (getSession()) await setSessionModel(provider, modelId);
+              broadcast({ type: "model_set", provider, modelId });
+            } catch (e) {
+              send(ws, {
+                type: "error",
+                message: `切换模型失败：${e instanceof Error ? e.message : String(e)}`,
+              });
+            }
+          })();
+          break;
+        }
         default:
           send(ws, { type: "error", message: `未知消息类型：${(msg as { type: string }).type}` });
       }

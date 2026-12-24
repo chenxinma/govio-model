@@ -32,16 +32,20 @@ function govioBackend(): Plugin {
             const { setupWebSocket } = await server.ssrLoadModule(
               fsId(resolve(REPO_ROOT, "server", "ws-handler.ts"))
             );
-            const project = loadProject(
-              resolve(REPO_ROOT, process.env.GOVIIO_PROJECT ?? "models/sample")
-            );
+            // 未设置 GOVIIO_PROJECT → 默认 models/sample；显式空串 → null 工程（欢迎页）
+            const projectArg = process.env.GOVIIO_PROJECT;
+            const project =
+              projectArg === undefined
+                ? loadProject(resolve(REPO_ROOT, "models/sample"))
+                : projectArg === ""
+                  ? null
+                  : loadProject(resolve(REPO_ROOT, projectArg));
             // vite HMR 的 websocket 共用这个 httpServer（pathname `/`）：
             // 绝不能销毁非 /ws 的 upgrade，否则 HMR 断连 → 整页刷新死循环
             setupWebSocket(server.httpServer!, project, { destroyForeignUpgrades: false });
             const port = server.config.server.port ?? 5173;
-            console.log(
-              `[dev] backend ws attached → ws://localhost:${port}/ws（project: ${project.manifest.name}）`
-            );
+            const desc = project ? `project: ${project.manifest.name}` : "欢迎态：无当前工程";
+            console.log(`[dev] backend ws attached → ws://localhost:${port}/ws（${desc}）`);
           } catch (e) {
             // 后端挂不上不拖垮前端：画布/编辑仍可用，chat 降级
             console.error("[dev] backend attach failed:", e instanceof Error ? e.message : e);

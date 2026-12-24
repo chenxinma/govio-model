@@ -17,22 +17,24 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { META_KEY_BY_NAME, validateMetadata } from "../src/dsl/metadata.ts";
 import {
-  findTableBlock, patchFieldMetadata, patchTableMetadata, removeTableBlock, renderTableBlock,
-  upsertRefLine, upsertTableBlock,
-  type FieldSpec, type RefSpec, type TableSpec,
+  applyDslOp, findTableBlock, renderTableBlock,
+  type DslOp, type RefSpec, type TableSpec,
 } from "../src/dsl/render.ts";
-import { resolveInProject, REPO_ROOT } from "./project.ts";
+import { resolveInProject, projectSources } from "./project.ts";
 import type { Project } from "./project.ts";
 import type { WSProposal } from "../shared/ws-protocol.ts";
 import type { WSCheckResult } from "../shared/ws-protocol.ts";
 
 export interface ToolDeps {
-  project: Project;
+  /** 当前工程（可变：切换工程后读新工程；null = 无工程，工具拒绝并提示） */
+  getProject(): Project | null;
   /** 服务端已知的最新 drafts（每次 check 更新）；提案以它为基底文本 */
   getDrafts(): Record<string, string>;
   runCheck(drafts: Record<string, string>): WSCheckResult;
   pushProposal(proposal: WSProposal): void;
 }
+
+const NO_PROJECT = "当前没有打开的工程，拒绝（先 project_create / project_open）";
 
 const MetaValue = Type.Union([Type.String(), Type.Number(), Type.Boolean()]);
 
@@ -96,11 +98,39 @@ function findingsBlock(proposalFindings: WSProposal["findings"], ok: boolean): s
   return lines.join("\n");
 }
 
+/**
+ * 工具入参的 file → 客户端闭包里的规范 key（与 ready.files / drafts 同形）。
+ * dev 形态下 cwd=web/ 时闭包 key 可能是绝对路径，而 agent 常按工具描述传仓库相对路径；
+ * 两者 resolve 到同一绝对路径时必须归一到闭包 key，否则 proposal.path 在客户端
+ * files map 里查不到，Apply 永远报 stale。
+ */
+export function canonicalFileKey(project: Project, file: string, draftKeys: string[]): string {
+  const abs = resolveInProject(project, file);
+  if (!abs) return file.split("\\").join("/");
+  const target = resolve(abs);
+  const keys = [...projectSources(project).map((s) => s.path), ...draftKeys];
+  for (const key of keys) {
+    const kAbs = resolveInProject(project, key);
+    if (kAbs && resolve(kAbs) === target) return key;
+  }
+  return file.split("\\").join("/");
+}
+
 export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
-  const baseText = (file: string): string => {
+  const baseText = (file: string, abs: string): string => {
     const draft = deps.getDrafts()[file];
     if (draft !== undefined) return draft;
-    return readFileSync(resolve(REPO_ROOT, file), "utf8");
+    return readFileSync(abs, "utf8");
+  };
+
+  /** 入参 file → 客户端闭包规范 key（与 ready.files / drafts 同形，避免 proposal.path 查不到） */
+  const canonicalFile = (project: Project, raw: string): { file: string; abs: string } | null => {
+    const abs = resolveInProject(project, raw);
+    if (!abs) return null;
+    return {
+      file: canonicalFileKey(project, raw, Object.keys(deps.getDrafts())),
+      abs: resolve(abs),
+    };
   };
 
   const upsertTable = defineTool({
@@ -121,27 +151,35 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
       refs: Type.Optional(Type.Array(RefSchema, { description: "随表一起 upsert 的 Ref 行（已存在同形则跳过）" })),
     }),
     execute: async (_toolCallId, params) => {
-      const file = params.file ?? deps.project.entry;
-      const guard = resolveInProject(deps.project, file);
-      if (!guard) return textResult(`目标文件越出工程目录，拒绝：${file}`);
+      const project = deps.getProject();
+      if (!project) return textResult(NO_PROJECT);
+      const target = canonicalFile(project, params.file ?? project.entry);
+      if (!target) return textResult(`目标文件越出工程目录，拒绝：${params.file ?? project.entry}`);
+      const file = target.file;
       let base: string;
       try {
-        base = baseText(file);
+        base = baseText(file, target.abs);
       } catch (e) {
         return textResult(`目标文件读不到：${file}（${e instanceof Error ? e.message : String(e)}）`);
       }
       const spec = params.table as TableSpec;
-      let text = upsertTableBlock(base, spec).text;
-      for (const ref of params.refs ?? []) text = upsertRefLine(text, ref as RefSpec).text;
+      const refs = (params.refs ?? []) as RefSpec[];
+      const change: DslOp = { kind: "upsert_table", table: spec, ...(refs.length > 0 ? { refs } : {}) };
+      const applied = applyDslOp(base, change);
+      if (!applied.ok) return textResult(applied.error);
+      const text = applied.text;
 
       const { result, proposalFindings } = validateAndCollect(deps, file, text);
       const created = findTableBlock(base, spec.name) === null;
       deps.pushProposal({
         id: randomUUID(),
         tool: "govio_upsert_table",
+        op: created ? "create" : "update",
         path: file,
         baseHash: sha256(base),
+        baseText: base,
         newText: text,
+        change,
         block: renderTableBlock(spec),
         findings: proposalFindings,
         summary: `${created ? "新建" : "替换"}表 ${spec.name}（${spec.fields.length} 字段）→ ${file}${result.ok ? "" : " · parse 失败"}`,
@@ -169,9 +207,11 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
       value: MetaValue,
     }),
     execute: async (_toolCallId, params) => {
-      const file = params.file ?? deps.project.entry;
-      const guard = resolveInProject(deps.project, file);
-      if (!guard) return textResult(`目标文件越出工程目录，拒绝：${file}`);
+      const project = deps.getProject();
+      if (!project) return textResult(NO_PROJECT);
+      const targetFile = canonicalFile(project, params.file ?? project.entry);
+      if (!targetFile) return textResult(`目标文件越出工程目录，拒绝：${params.file ?? project.entry}`);
+      const file = targetFile.file;
       const def = META_KEY_BY_NAME.get(params.key);
       if (!def) {
         const known = [...META_KEY_BY_NAME.keys()].slice(0, 40).join(", ");
@@ -190,23 +230,32 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
 
       let base: string;
       try {
-        base = baseText(file);
+        base = baseText(file, targetFile.abs);
       } catch (e) {
         return textResult(`目标文件读不到：${file}（${e instanceof Error ? e.message : String(e)}）`);
       }
-      const patched = target === "table"
-        ? patchTableMetadata(base, params.table, params.key, params.value as string | number | boolean)
-        : patchFieldMetadata(base, params.table, params.field ?? "", params.key, params.value as string | number | boolean);
-      if (!patched.ok) return textResult(patched.error ?? "patch 失败");
+      const change: DslOp = {
+        kind: "set_metadata",
+        target,
+        table: params.table,
+        key: params.key,
+        value: params.value as string | number | boolean,
+        ...(target === "field" ? { field: params.field ?? "" } : {}),
+      };
+      const patched = applyDslOp(base, change);
+      if (!patched.ok) return textResult(patched.error);
 
       const { result, proposalFindings } = validateAndCollect(deps, file, patched.text);
       const line = patched.text.split("\n").find((l) => l.includes(`${params.key}:`)) ?? "";
       deps.pushProposal({
         id: randomUUID(),
         tool: "govio_set_metadata",
+        op: "update",
         path: file,
         baseHash: sha256(base),
+        baseText: base,
         newText: patched.text,
+        change,
         block: line.trim(),
         findings: proposalFindings,
         summary: `${params.table}${params.field ? `.${params.field}` : ""} 写 ${params.key} → ${file}`,
@@ -229,30 +278,37 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
       table: Type.String({ description: "要删除的表名" }),
     }),
     execute: async (_toolCallId, params) => {
-      const file = params.file ?? deps.project.entry;
-      const guard = resolveInProject(deps.project, file);
-      if (!guard) return textResult(`目标文件越出工程目录，拒绝：${file}`);
+      const project = deps.getProject();
+      if (!project) return textResult(NO_PROJECT);
+      const targetFile = canonicalFile(project, params.file ?? project.entry);
+      if (!targetFile) return textResult(`目标文件越出工程目录，拒绝：${params.file ?? project.entry}`);
+      const file = targetFile.file;
       let base: string;
       try {
-        base = baseText(file);
+        base = baseText(file, targetFile.abs);
       } catch (e) {
         return textResult(`目标文件读不到：${file}（${e instanceof Error ? e.message : String(e)}）`);
       }
-      const removed = removeTableBlock(base, params.table);
-      if (!removed.removed) return textResult(`Table ${params.table} 不存在于 ${file}，拒绝`);
+      const change: DslOp = { kind: "remove_table", table: params.table };
+      const removed = applyDslOp(base, change);
+      if (!removed.ok) return textResult(`Table ${params.table} 不存在于 ${file}，拒绝`);
+      const refsRemoved = removed.refsRemoved ?? 0;
       const { result, proposalFindings } = validateAndCollect(deps, file, removed.text);
       deps.pushProposal({
         id: randomUUID(),
         tool: "govio_remove_table",
+        op: "delete",
         path: file,
         baseHash: sha256(base),
+        baseText: base,
         newText: removed.text,
-        block: `（删除表 ${params.table}；顺带删 ${removed.refsRemoved} 行 Ref）`,
+        change,
+        block: `（删除表 ${params.table}；顺带删 ${refsRemoved} 行 Ref）`,
         findings: proposalFindings,
-        summary: `删除表 ${params.table} → ${file}${removed.refsRemoved > 0 ? `（含 ${removed.refsRemoved} 行 Ref）` : ""}`,
+        summary: `删除表 ${params.table} → ${file}${refsRemoved > 0 ? `（含 ${refsRemoved} 行 Ref）` : ""}`,
       });
       return textResult([
-        `提案已生成（等用户 Apply，未写盘）：删除表 ${params.table}${removed.refsRemoved > 0 ? `（含 ${removed.refsRemoved} 行 Ref）` : ""} → ${file}`,
+        `提案已生成（等用户 Apply，未写盘）：删除表 ${params.table}${refsRemoved > 0 ? `（含 ${refsRemoved} 行 Ref）` : ""} → ${file}`,
         findingsBlock(proposalFindings, result.ok),
       ].join("\n"));
     },
@@ -260,5 +316,3 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
 
   return [upsertTable, setMetadata, removeTable];
 }
-
-export type { FieldSpec, RefSpec, TableSpec };

@@ -11,9 +11,24 @@
  *     （collectSources(entry, drafts)）——画布渲染的永远是 buffer，不是主档。
  *   · `save` 是**唯一写盘路径**；Agent 的修改走 `proposal` → 用户 Apply → draft → check，
  *     永远不直接落盘。
+ *
+ * 工程管理（studio 欢迎页/新建/切换）：
+ *   · `ready` **只在有当前工程时发送**：带 `--project` 启动时连接即发；无参启动（无当前
+ *     工程）时连接**不发 ready**（不另立 welcome 消息，客户端以「已连接但无 ready」进入
+ *     欢迎态并主动发 `project_list`）。`project_create` / `project_open` 成功后服务端向
+ *     所有连接广播新的 `ready`（含 catalog），客户端据此切工程。
+ *   · `ProjectSummary.dir` 统一为**仓库根相对 POSIX 路径**（形如 `models/<slug>`）；
+ *     `entry` 为 manifest `inputs.entry` 原样（新建工程写仓库根相对 `models/<slug>/<file>`）。
+ *     `project_open` 的 `dir` 接受仓库根相对或绝对路径，但服务端只允许 `models/*` 下的
+ *     直接子目录（resolve + realpath 前缀检查，防 `..` 与符号链接越界）。
+ *   · `project_error` 的 code 约定：`PROJECT_NAME_INVALID` / `PROJECT_ENTRY_INVALID` /
+ *     `PROJECT_SOURCE_INVALID` / `PROJECT_EXISTS` / `PROJECT_NOT_FOUND` /
+ *     `PROJECT_OUT_OF_SCOPE` / `PROJECT_LOAD_FAILED` / `PROJECT_CREATE_FAILED` /
+ *     `PROJECT_LIST_FAILED` / `PROJECT_NONE`（无当前工程）。
  */
 import type { Finding } from "../src/dsl/types.ts";
 import type { ModelJson } from "../src/dsl/parse.ts";
+import type { DslOp } from "../src/dsl/render.ts";
 
 /** 三态（与 src/semantics/rule.ts 的 TriState 同形；不导入是为了 shared 保持零运行时依赖） */
 export type TriState = "consistent" | "conflict" | "unknown";
@@ -54,12 +69,18 @@ export interface WSCheckResult {
 export interface WSProposal {
   id: string;
   tool: string;
+  /** 变更类型：新增 / 修改 / 删除（缺省按 update 展示） */
+  op?: "create" | "update" | "delete";
   /** 目标文件（工程相对路径） */
   path: string;
   /** 提案时目标文件文本的 sha256：Apply 前比对当前 buffer，过期则警示不盲覆盖 */
   baseHash: string;
+  /** 提案前的目标文件全文（diff 预览基底；旧服务端可缺省） */
+  baseText?: string;
   /** 应用后的目标文件全文 */
   newText: string;
+  /** 结构化变更：Apply 时在当前 buffer 上重放，避免多个提案互相覆盖（旧服务端可缺省） */
+  change?: DslOp;
   /** 渲染出的块/行（卡片预览用，避免整文件 diff） */
   block: string;
   /** 校验该提案文本时命中的 error/warn findings（≤10 条） */
@@ -68,15 +89,74 @@ export interface WSProposal {
   summary: string;
 }
 
+/** 新建向导第一步的模型来源：本期仅空白 / 粘贴 DBML（不支持 SQL DDL，§9 裁决 #2） */
+export type NewProjectSource =
+  | { kind: "blank" }
+  | { kind: "dbml"; text: string };
+
+/** 工程列表项（`listProjects()` 扫描 `models/<slug>/model.yaml` 产出，按 name 排序） */
+export interface ProjectSummary {
+  /** manifest `name` 原样 */
+  name: string;
+  /** 仓库根相对 POSIX 路径：`models/<slug>` */
+  dir: string;
+  /** manifest `inputs.entry` 原样（仓库根相对或工程相对，与 ready.entry 同源） */
+  entry: string;
+}
+
+/**
+ * DSL 编辑器补全/悬停用的目录（`ready.catalog` 下发；服务端从 META_KEYS 与
+ * `config/naming.default.yaml` 映射，前端不直接 import src/）。可选字段：旧前端忽略不破协议。
+ */
+export interface DslCatalog {
+  metadataKeys: { key: string; targets: string[]; valueType: string; hint?: string }[];
+  typeHints: string[];
+}
+
+/** 可用模型选项（ModelRuntime.getAvailable 过滤后的有效凭证模型） */
+export interface WSModelOption {
+  provider: string;
+  modelId: string;
+  name: string;
+}
+
+/** 会话历史回放（打开工程时从该工程 session 文件恢复 chat 流） */
+export type WSChatHistoryItem =
+  | { kind: "user"; text: string }
+  | { kind: "assistant"; text: string }
+  | { kind: "tool"; name: string; status?: "success" | "failure" };
+
 export type WSClientMessage =
   | { type: "hello" }
   | { type: "check"; drafts: Record<string, string> }
   | { type: "save"; path: string; text: string }
   | { type: "prompt"; text: string; clientMsgId?: string }
-  | { type: "abort" };
+  | { type: "abort" }
+  | { type: "clear" }
+  | { type: "get_available_models" }
+  | { type: "set_model"; provider: string; modelId: string }
+  | { type: "project_list" }
+  | { type: "project_create"; name: string; entry: string; source: NewProjectSource }
+  | { type: "project_open"; dir: string };
 
 export type WSServerMessage =
-  | { type: "ready"; project: string; entry: string; files: { path: string; text: string }[]; manifestFindings: Finding[] }
+  | {
+      type: "ready";
+      project: string;
+      entry: string;
+      files: { path: string; text: string }[];
+      manifestFindings: Finding[];
+      /** DSL 补全目录（旧前端忽略不破协议） */
+      catalog?: DslCatalog;
+      /** 工程清单 `model.yaml` 原文（设置面板编辑用；旧前端忽略不破协议） */
+      manifest?: { path: string; text: string };
+      /** 该工程的 agent 会话历史（打开/切换工程时回放 chat 栏） */
+      chatHistory?: WSChatHistoryItem[];
+      /** 当前选用的模型（用户指定或会话恢复） */
+      model?: { provider: string; modelId: string };
+    }
+  | { type: "project_list_result"; projects: ProjectSummary[] }
+  | { type: "project_error"; message: string; code: string }
   | { type: "check_result"; result: WSCheckResult }
   | { type: "saved"; path: string }
   | { type: "error"; message: string }
@@ -89,4 +169,7 @@ export type WSServerMessage =
   | { type: "tool_start"; toolName: string; toolCallId?: string; args?: unknown }
   | { type: "tool_end"; toolName: string; toolCallId?: string; success: boolean }
   | { type: "proposal"; proposal: WSProposal }
-  | { type: "chat_status"; status: "idle" | "running" | "error"; message?: string };
+  | { type: "chat_status"; status: "idle" | "running" | "error"; message?: string }
+  | { type: "chat_cleared" }
+  | { type: "available_models"; models: WSModelOption[]; current?: { provider: string; modelId: string } }
+  | { type: "model_set"; provider: string; modelId: string };

@@ -1,11 +1,40 @@
 /**
  * ws 连接生命周期 + 消息分发到 store + 脏文件 300ms debounce check。
  * App 挂载一次即可。
+ *
+ * 欢迎态判定：连接后服务端「有工程」会立即发 ready；无工程时**不发 ready**。
+ * 所以连接建立后等一小段时间，仍未进入 studio 就切欢迎态并主动拉 project_list
+ * （不另立 welcome 消息，见 shared/ws-protocol.ts）。
  */
 import { useEffect } from "react";
 import type { WSServerMessage } from "../../../shared/ws-protocol.ts";
 import { dirtyPaths, useStore } from "../store.ts";
 import { connect, onMessage, onStatus, send } from "../ws.ts";
+
+/** 连接后等待服务端 ready 的宽限窗口（有工程时 ready 在握手后立刻到达） */
+const READY_PROBE_MS = 250;
+/** 本地记住的模型选择（服务端未指定时恢复） */
+const MODEL_STORAGE_KEY = "govio-model.selectedModel";
+
+export function readStoredModel(): { provider: string; modelId: string } | null {
+  try {
+    const raw = localStorage.getItem(MODEL_STORAGE_KEY);
+    if (!raw) return null;
+    const v = JSON.parse(raw) as { provider?: unknown; modelId?: unknown };
+    if (typeof v.provider === "string" && typeof v.modelId === "string") return { provider: v.provider, modelId: v.modelId };
+  } catch {
+    // localStorage 不可用/数据损坏 → 当作未记忆
+  }
+  return null;
+}
+
+export function storeModel(model: { provider: string; modelId: string }): void {
+  try {
+    localStorage.setItem(MODEL_STORAGE_KEY, JSON.stringify(model));
+  } catch {
+    // 忽略存储失败
+  }
+}
 
 function dispatch(msg: WSServerMessage): void {
   const store = useStore.getState();
@@ -14,12 +43,20 @@ function dispatch(msg: WSServerMessage): void {
       store.ingestReady(msg);
       // 初始渲染：无脏文件也要拿到 model/anchors —— 发空 overrides 的 check（纯磁盘态）
       send({ type: "check", drafts: {} });
+      send({ type: "get_available_models" });
+      break;
+    case "project_list_result":
+      store.setProjectList(msg.projects);
+      break;
+    case "project_error":
+      store.failProject({ message: msg.message, code: msg.code });
       break;
     case "check_result":
       store.applyCheckResult(msg.result);
       break;
     case "saved":
       store.markSaved(msg.path);
+      store.markManifestSaved(msg.path);
       break;
     case "error":
       store.pushChat({ kind: "assistant", text: `error: ${msg.message}` });
@@ -38,7 +75,15 @@ function dispatch(msg: WSServerMessage): void {
       store.appendAssistantDelta(msg.content);
       break;
     case "tool_start":
-      store.pushChat({ kind: "tool", name: msg.toolName });
+      store.pushChat({
+        kind: "tool",
+        name: msg.toolName,
+        ...(msg.toolCallId !== undefined ? { toolCallId: msg.toolCallId } : {}),
+        status: "running",
+      });
+      break;
+    case "tool_end":
+      store.finishTool(msg.toolName, msg.toolCallId, msg.success);
       break;
     case "proposal":
       store.addProposal(msg.proposal);
@@ -46,7 +91,28 @@ function dispatch(msg: WSServerMessage): void {
     case "chat_status":
       store.setAgentStatus(msg.status, msg.message);
       break;
-    // 其余消息类型（thinking_delta / tool_end / message_end）本期不渲染：容忍未知
+    case "chat_cleared":
+      store.clearChat();
+      break;
+    case "available_models": {
+      store.setModelOptions(msg.models);
+      if (msg.current) {
+        store.setSelectedModel(msg.current);
+        storeModel(msg.current);
+      } else {
+        // 服务端尚无选择：恢复本地记忆（需在可选列表内）
+        const saved = readStoredModel();
+        if (saved && msg.models.some((m) => m.provider === saved.provider && m.modelId === saved.modelId)) {
+          send({ type: "set_model", provider: saved.provider, modelId: saved.modelId });
+        }
+      }
+      break;
+    }
+    case "model_set":
+      store.setSelectedModel({ provider: msg.provider, modelId: msg.modelId });
+      storeModel({ provider: msg.provider, modelId: msg.modelId });
+      break;
+    // 其余消息类型（thinking_delta / message_end）本期不渲染：容忍未知
     default:
       break;
   }
@@ -55,28 +121,47 @@ function dispatch(msg: WSServerMessage): void {
 export function useWs(): void {
   // 连接 + 消息分发
   useEffect(() => {
+    let probeTimer: number | undefined;
     const offMessage = onMessage(dispatch);
-    const offStatus = onStatus((connected) => useStore.getState().setConnected(connected));
+    const offStatus = onStatus((connected) => {
+      window.clearTimeout(probeTimer);
+      if (!connected) {
+        useStore.getState().setConnected(false);
+        return;
+      }
+      useStore.getState().setConnected(true);
+      probeTimer = window.setTimeout(() => {
+        const state = useStore.getState();
+        if (state.phase === "studio") return;
+        state.enterWelcome();
+        send({ type: "project_list" });
+      }, READY_PROBE_MS);
+    });
     connect();
     return () => {
       offMessage();
       offStatus();
+      window.clearTimeout(probeTimer);
     };
   }, []);
 
-  // 脏文件变化 → 300ms debounce → check（只带脏文件文本）
+  // 脏文件变化 → 300ms debounce → check（只带脏文件文本）；欢迎态不自动 check
   useEffect(() => {
     let timer: number | undefined;
     const unsub = useStore.subscribe((state, prev) => {
       if (state.files === prev.files) return;
       window.clearTimeout(timer);
+      if (state.phase !== "studio") return;
       const drafts: Record<string, string> = {};
       for (const p of dirtyPaths(state.files)) {
         const buf = state.files[p];
         if (buf) drafts[p] = buf.text;
       }
       if (Object.keys(drafts).length === 0) return;
-      timer = window.setTimeout(() => send({ type: "check", drafts }), 300);
+      timer = window.setTimeout(() => {
+        if (useStore.getState().phase !== "studio") return;
+        send({ type: "check", drafts });
+      }, 300);
     });
     return () => {
       window.clearTimeout(timer);

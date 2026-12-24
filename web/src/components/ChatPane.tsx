@@ -1,12 +1,18 @@
 /**
  * 右栏 chat：消息流 + proposal 卡片（Apply/Discard）+ 输入框。
- * user = sans 卡片；assistant = serif 流式正文；tool_start = mono 小行。
+ * user = sans 卡片；assistant = serif 流式正文；tool_start/end = mono 小行（✓/✗）。
  * Apply 把提案文本写入 draft buffer（baseHash 比对，过期二次确认）→ 触发 check；
  * 永不直接写盘。
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { filterCommands, loadCommands, parseSlashCommand } from "../commands/registry.ts";
+import type { CommandContext, SlashCommand } from "../commands/types.ts";
+import { diffLines } from "../diff.ts";
 import { severityClass, severityLetter } from "../severity.ts";
 import { useStore, type ChatItem } from "../store.ts";
+import { SAMPLE_PROMPTS } from "../prompts.ts";
 import { send } from "../ws.ts";
 import type { WSProposal } from "../../../shared/ws-protocol.ts";
 
@@ -14,27 +20,46 @@ function ProposalCard({ proposal }: { proposal: WSProposal }) {
   const applyProposal = useStore((s) => s.applyProposal);
   const discardProposal = useStore((s) => s.discardProposal);
   const outcome = useStore((s) => s.handledProposals[proposal.id]);
-  const [stalePending, setStalePending] = useState(false);
+  const currentText = useStore((s) => s.files[proposal.path]?.text);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const OP_LABEL: Record<string, string> = { create: "新增", update: "修改", delete: "删除" };
+  const opLabel = OP_LABEL[proposal.op ?? "update"] ?? "修改";
+  // diff 预览：优先用提案自带 baseText（应用后仍能看变更）；旧提案回退当前 buffer
+  const base = proposal.baseText ?? (outcome === undefined ? currentText : undefined);
+  const rows = base !== undefined ? diffLines(base, proposal.newText) : [];
+  const MAX_DIFF_ROWS = 120;
+  const shownRows = rows.length > MAX_DIFF_ROWS ? rows.slice(0, MAX_DIFF_ROWS) : rows;
 
-  const onApply = async () => {
-    const r = await applyProposal(proposal);
-    setStalePending(r === "stale");
-  };
-
-  const onApplyConfirm = async () => {
-    await applyProposal(proposal, true);
-    setStalePending(false);
+  const onApply = (): void => {
+    setApplyError(applyProposal(proposal));
   };
 
   return (
     <div className="proposal-card">
       <div className="proposal-head t-caption t-mono">
+        <span className={`proposal-op proposal-op-${proposal.op ?? "update"}`}>{opLabel}</span>
         <span>{proposal.tool}</span>
         <span className="proposal-path" title={proposal.path}>
           {proposal.path}
         </span>
       </div>
-      <pre className="proposal-block">{proposal.block}</pre>
+      {base !== undefined ? (
+        <pre className="proposal-block proposal-diff">
+          {shownRows.map((row, i) => (
+            <div
+              key={i}
+              className={`diff-row${row.kind === "gap" ? " diff-gap" : row.kind === "ctx" ? " diff-ctx" : row.kind === "add" ? " diff-add" : " diff-del"}`}
+            >
+              {row.kind === "gap" ? "…" : `${row.kind === "add" ? "+" : row.kind === "del" ? "-" : " "} ${row.text}`}
+            </div>
+          ))}
+          {rows.length > MAX_DIFF_ROWS && (
+            <div className="diff-gap">… 共 {rows.length} 行变更，仅展示前 {MAX_DIFF_ROWS} 行</div>
+          )}
+        </pre>
+      ) : (
+        <pre className="proposal-block">{proposal.block}</pre>
+      )}
       {proposal.findings.length > 0 && (
         <div className="proposal-chips">
           {proposal.findings.map((f, i) => (
@@ -47,31 +72,22 @@ function ProposalCard({ proposal }: { proposal: WSProposal }) {
           ))}
         </div>
       )}
+      {applyError !== null && (
+        <div className="proposal-apply-error t-caption" role="alert">
+          无法应用：{applyError}
+        </div>
+      )}
       <div className="proposal-summary">{proposal.summary}</div>
 
       {outcome === undefined ? (
-        stalePending ? (
-          <div className="proposal-stale">
-            <span>基于旧版本：文件在你编辑后提案才到达，直接覆盖可能冲掉你的改动。</span>
-            <span className="proposal-actions">
-              <button type="button" className="button-small" onClick={onApplyConfirm}>
-                仍要应用
-              </button>
-              <button type="button" className="button-small" onClick={() => setStalePending(false)}>
-                取消
-              </button>
-            </span>
-          </div>
-        ) : (
-          <div className="proposal-actions">
-            <button type="button" className="button-small" onClick={() => void onApply()}>
-              Apply
-            </button>
-            <button type="button" className="button-small" onClick={() => discardProposal(proposal.id)}>
-              Discard
-            </button>
-          </div>
-        )
+        <div className="proposal-actions">
+          <button type="button" className="button-small" onClick={onApply}>
+            Apply
+          </button>
+          <button type="button" className="button-small" onClick={() => discardProposal(proposal.id)}>
+            Discard
+          </button>
+        </div>
       ) : (
         <span className="proposal-handled t-caption">
           {outcome === "applied" ? "已应用到 draft（未写盘）" : "已丢弃"}
@@ -83,8 +99,36 @@ function ProposalCard({ proposal }: { proposal: WSProposal }) {
 
 function ChatRow({ item }: { item: ChatItem }) {
   if (item.kind === "user") return <div className="chat-user">{item.text}</div>;
-  if (item.kind === "assistant") return <div className="chat-assistant">{item.text}</div>;
-  if (item.kind === "tool") return <div className="chat-tool t-mono t-caption">→ {item.name}</div>;
+  if (item.kind === "assistant") {
+    return (
+      <div className="chat-assistant">
+        <div className="chat-markdown">
+          <Markdown
+            remarkPlugins={[remarkGfm]}
+            components={{
+              a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noreferrer" />,
+              table: ({ node: _node, ...props }) => (
+                <div className="chat-table-wrap">
+                  <table {...props} />
+                </div>
+              ),
+            }}
+          >
+            {item.text}
+          </Markdown>
+        </div>
+      </div>
+    );
+  }
+  if (item.kind === "tool") {
+    const mark = item.status === "success" ? " ✓" : item.status === "failure" ? " ✗" : "";
+    return (
+      <div className={`chat-tool t-mono t-caption${item.status === "failure" ? " chat-tool-failure" : ""}`}>
+        → {item.name}
+        {mark}
+      </div>
+    );
+  }
   return <ProposalCard proposal={item.proposal} />;
 }
 
@@ -93,9 +137,58 @@ export function ChatPane() {
   const agentStatus = useStore((s) => s.agentStatus);
   const agentStatusMessage = useStore((s) => s.agentStatusMessage);
   const pushChat = useStore((s) => s.pushChat);
+  const chatSeed = useStore((s) => s.chatSeed);
+  const seedChat = useStore((s) => s.seedChat);
+  const modelOptions = useStore((s) => s.modelOptions);
+  const selectedModel = useStore((s) => s.selectedModel);
+  const setSelectedModel = useStore((s) => s.setSelectedModel);
+
+  const modelGroups = useMemo(() => {
+    const groups = new Map<string, typeof modelOptions>();
+    for (const m of modelOptions) {
+      const list = groups.get(m.provider);
+      if (list) list.push(m);
+      else groups.set(m.provider, [m]);
+    }
+    return [...groups.entries()];
+  }, [modelOptions]);
+
+  const onPickModel = (value: string): void => {
+    if (value === "") return;
+    const picked = modelOptions.find((m) => `${m.provider}/${m.modelId}` === value);
+    if (!picked) return;
+    const next = { provider: picked.provider, modelId: picked.modelId };
+    setSelectedModel(next); // 乐观更新，服务端 model_set 回执最终确认
+    send({ type: "set_model", ...next });
+  };
 
   const [draft, setDraft] = useState("");
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [cmdClosed, setCmdClosed] = useState(false);
   const streamRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  const commands = useMemo(() => loadCommands(), []);
+  const ctx: CommandContext = useMemo(
+    () => ({
+      clearSession: () => send({ type: "clear" }),
+      addSystemMessage: (text: string) => pushChat({ kind: "assistant", text }),
+    }),
+    [pushChat]
+  );
+  const suggestions = useMemo(
+    () => (draft.startsWith("/") && !/\s/.test(draft) && !cmdClosed ? filterCommands(commands, draft) : []),
+    [draft, commands, cmdClosed]
+  );
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [draft]);
+
+  const executeCommand = (command: SlashCommand, args = ""): void => {
+    command.handler?.(ctx, args);
+    setDraft("");
+    setCmdClosed(false);
+  };
 
   // 流式输出时保持贴底
   useEffect(() => {
@@ -103,9 +196,23 @@ export function ChatPane() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [chat]);
 
+  // 空模型 CTA / 示例 prompt：填入输入框并聚焦
+  useEffect(() => {
+    if (!chatSeed) return;
+    setDraft(chatSeed.text);
+    const id = window.setTimeout(() => inputRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [chatSeed]);
+
   const onSend = () => {
     const text = draft.trim();
     if (!text) return;
+    // 斜杠命令本地执行，不发给 agent；未匹配的照常作为 prompt 发送
+    const parsed = parseSlashCommand(text, commands);
+    if (parsed) {
+      executeCommand(parsed.command, parsed.args);
+      return;
+    }
     pushChat({ kind: "user", text });
     send({ type: "prompt", text });
     setDraft("");
@@ -115,26 +222,124 @@ export function ChatPane() {
     <>
       <div className="chat-stream" ref={streamRef}>
         {chat.length === 0 && (
-          <span className="t-caption t-subtle">向 agent 描述你的建模意图（Cmd/Ctrl + Enter 发送）。</span>
+          <div className="chat-empty">
+            <span className="t-caption t-subtle">
+              向 agent 描述你的建模意图（Cmd/Ctrl + Enter 发送），或点一条示例指令：
+            </span>
+            <div className="chat-sample-list">
+              {SAMPLE_PROMPTS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className="prompt-pill chat-sample-pill"
+                  title="填入输入框并聚焦"
+                  onClick={() => seedChat(p)}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
         {chat.map((item, i) => (
           <ChatRow key={i} item={item} />
         ))}
       </div>
 
-      {agentStatus !== "idle" && (
-        <div className="chat-status t-micro">
-          {agentStatus === "running" ? "RUNNING…" : `ERROR${agentStatusMessage ? ` · ${agentStatusMessage}` : ""}`}
+      {agentStatus === "running" && (
+        <div className="chat-status t-micro">RUNNING…</div>
+      )}
+
+      {agentStatus === "error" && (
+        <div className="chat-error-banner" role="alert">
+          <span className="sev-badge sev-error">E</span>
+          <div className="chat-error-body">
+            <div className="chat-error-title t-caption-strong">错误</div>
+            <div className="chat-error-message t-caption">
+              {agentStatusMessage ?? "未知错误"}
+            </div>
+          </div>
         </div>
       )}
 
       <div className="chat-composer">
+        {suggestions.length > 0 && (
+          <div className="command-suggestions" role="listbox" aria-label="斜杠命令">
+            {suggestions.map((cmd, i) => (
+              <button
+                key={cmd.name}
+                type="button"
+                role="option"
+                aria-selected={i === selectedIndex}
+                className={`command-item${i === selectedIndex ? " command-item-active" : ""}`}
+                onMouseEnter={() => setSelectedIndex(i)}
+                onClick={() => executeCommand(cmd)}
+              >
+                <span className="t-mono command-name">/{cmd.name}</span>
+                <span className="t-caption t-muted">{cmd.description}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="chat-model-bar">
+          <label className="chat-model-label t-caption t-muted" htmlFor="chat-model-select">
+            模型
+          </label>
+          <select
+            id="chat-model-select"
+            className="chat-model-select t-mono"
+            value={selectedModel ? `${selectedModel.provider}/${selectedModel.modelId}` : ""}
+            disabled={modelOptions.length === 0}
+            title="指定 agent 使用的模型"
+            onChange={(e) => onPickModel(e.target.value)}
+          >
+            <option value="" disabled>
+              {modelOptions.length === 0 ? "无可用模型" : "选择模型"}
+            </option>
+            {modelGroups.map(([provider, items]) => (
+              <optgroup key={provider} label={provider}>
+                {items.map((m) => (
+                  <option key={`${m.provider}/${m.modelId}`} value={`${m.provider}/${m.modelId}`}>
+                    {m.name}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </div>
         <textarea
+          ref={inputRef}
           className="chat-input"
           value={draft}
-          placeholder="给 agent 的指令…"
-          onChange={(e) => setDraft(e.target.value)}
+          placeholder="给 agent 的指令…（输入 / 查看命令）"
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setCmdClosed(false);
+          }}
           onKeyDown={(e) => {
+            if (suggestions.length > 0) {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setSelectedIndex((i) => Math.min(i + 1, suggestions.length - 1));
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setSelectedIndex((i) => Math.max(i - 1, 0));
+                return;
+              }
+              if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+                e.preventDefault();
+                const picked = suggestions[selectedIndex];
+                if (picked) executeCommand(picked);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setCmdClosed(true);
+                return;
+              }
+            }
             if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
               e.preventDefault();
               onSend();
@@ -143,9 +348,21 @@ export function ChatPane() {
         />
         <div className="chat-hint t-caption">
           <span>⌘/Ctrl + Enter 发送</span>
-          <button type="button" className="button-small" onClick={onSend}>
-            发送
-          </button>
+          <span className="chat-actions">
+            {agentStatus === "running" && (
+              <button
+                type="button"
+                className="button-small chat-stop"
+                title="中止当前 agent 运行（abort）"
+                onClick={() => send({ type: "abort" })}
+              >
+                Stop
+              </button>
+            )}
+            <button type="button" className="button-small" onClick={onSend}>
+              发送
+            </button>
+          </span>
         </div>
       </div>
     </>

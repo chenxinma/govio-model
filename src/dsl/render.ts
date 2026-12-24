@@ -284,4 +284,46 @@ export function tableFromJson(json: { schemas?: { tables?: TableJson[] }[] }, na
   return (json.schemas ?? []).flatMap((s) => s.tables ?? []).find((t) => t.name === name);
 }
 
+/**
+ * DSL 对象变更（Agent 工具提案的「语义载荷」）：客户端 Apply 时在**当前 buffer** 上重放，
+ * 而不是用提案时的整文件快照覆盖——否则多个提案基于同一旧版本时，后 Apply 的会冲掉
+ * 先 Apply 的其他表的修改。服务端工具渲染校验与客户端 Apply 共用这一份实现。
+ */
+export type DslOp =
+  | { kind: "upsert_table"; table: TableSpec; refs?: RefSpec[] }
+  | {
+      kind: "set_metadata";
+      target: "table" | "field";
+      table: string;
+      field?: string;
+      key: string;
+      value: string | number | boolean;
+    }
+  | { kind: "remove_table"; table: string };
+
+export type ApplyOpResult =
+  | { ok: true; text: string; refsRemoved?: number }
+  | { ok: false; error: string };
+
+export function applyDslOp(text: string, op: DslOp): ApplyOpResult {
+  switch (op.kind) {
+    case "upsert_table": {
+      let out = upsertTableBlock(text, op.table).text;
+      for (const ref of op.refs ?? []) out = upsertRefLine(out, ref).text;
+      return { ok: true, text: out };
+    }
+    case "set_metadata": {
+      const r = op.target === "table"
+        ? patchTableMetadata(text, op.table, op.key, op.value)
+        : patchFieldMetadata(text, op.table, op.field ?? "", op.key, op.value);
+      return r.ok ? { ok: true, text: r.text } : { ok: false, error: r.error ?? "metadata 修改失败" };
+    }
+    case "remove_table": {
+      const r = removeTableBlock(text, op.table);
+      if (!r.removed) return { ok: false, error: `Table ${op.table} 不存在，无法删除` };
+      return { ok: true, text: r.text, refsRemoved: r.refsRemoved };
+    }
+  }
+}
+
 export type { FieldJson };
