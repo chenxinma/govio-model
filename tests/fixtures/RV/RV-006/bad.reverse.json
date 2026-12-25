@@ -1,0 +1,13 @@
+{
+  "_comment": "RV-006 bad 的提议区快照：Agent/逆向提议的关系既未采纳也未拒绝 → info。",
+  "proposals": [
+    {
+      "id": "reverse:shop:ref:fk_orders_customer",
+      "kind": "ref",
+      "subject": "orders.customer_id → customers.id",
+      "evidence": "info_schema:fk:fk_orders_customer",
+      "confidence": 1,
+      "decision": "pending"
+    }
+  ]
+}

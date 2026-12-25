@@ -20,8 +20,12 @@ import {
   applyDslOp, findTableBlock, renderTableBlock,
   type DslOp, type RefSpec, type TableSpec,
 } from "../src/dsl/render.ts";
-import { resolveInProject, projectSources } from "./project.ts";
+import { resolveInProject, projectSources, REPO_ROOT } from "./project.ts";
 import type { Project } from "./project.ts";
+import { relative } from "node:path";
+import { runnerFromEnv } from "../src/reverse/cli.ts";
+import type { CliRunner } from "../src/reverse/cli.ts";
+import { reverseSource } from "../src/reverse/pipeline.ts";
 import type { WSProposal } from "../shared/ws-protocol.ts";
 import type { WSCheckResult } from "../shared/ws-protocol.ts";
 
@@ -32,6 +36,12 @@ export interface ToolDeps {
   getDrafts(): Record<string, string>;
   runCheck(drafts: Record<string, string>): WSCheckResult;
   pushProposal(proposal: WSProposal): void;
+  /**
+   * 逆向用的 govio-cli 通道（M6）。缺省 = 按环境变量构造：
+   * `GOVIO_CLI_STUB_SCRIPT`（CI，不连库）或 `GOVIO_CLI`（默认 govio-cli）。
+   * 凭据只在 CLI 侧 —— 本进程不碰任何连接串。
+   */
+  reverseRunner?: () => CliRunner;
 }
 
 const NO_PROJECT = "当前没有打开的工程，拒绝（先 project_create / project_open）";
@@ -313,6 +323,68 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
       ].join("\n"));
     },
   });
+  /**
+   * 逆向（M6）：经 govio-cli 只读拉源库元数据 → CREATE TABLE → importer.import → 类型归一 → 提议区文本。
+   * **不写盘、不改正式模型**：产物是「提议」，Agent 看过证据后自己决定要不要逐表 upsert 提案。
+   */
+  const reverseSourceTool = defineTool({
+    name: "govio_reverse_source",
+    label: "Govio Reverse Source",
+    description:
+      "经 govio-cli 逆向一个数据源的若干表（只读；凭据只在 CLI 侧，不进本进程）。" +
+      "产出**提议区** DBML：表级 source/evidence/confidence、ref 级 cardinality: unknown + evidence 已回填，" +
+      "并附证据台账与 findings。**不写盘、不进正式模型**；不要自己编造基数或证据。" +
+      "看完证据后用 govio_upsert_table / govio_set_metadata 逐表提交提案（用户 Apply 后才进 buffer）。",
+    promptGuidelines: [
+      "逆向得到的 FK 基数一律 unknown（SQL 不表达基数）→ 交人工确认，不要填 1:N",
+      "evidence 只有 name:similarity 不足以定论关系（RV-002）；低置信（<0.6）构件留在提议区（RV-003）",
+      "逆向文本是提议：不要直接把它当正式模型写进工程",
+    ],
+    parameters: Type.Object({
+      datasource: Type.String({ description: "govio-cli 已登记的数据源名（observe info --datasource 可看）" }),
+      schema: Type.Optional(Type.String({ description: "源库 schema，缺省 public" })),
+      tables: Type.Array(Type.String(), { description: "要逆向的表名（空数组 = 该 schema 全部表）" }),
+    }),
+    execute: async (_toolCallId, params) => {
+      const project = deps.getProject();
+      if (!project) return textResult(NO_PROJECT);
+      const runner = deps.reverseRunner ? deps.reverseRunner() : runnerFromEnv();
+      const relDir = (() => {
+        const rel = relative(REPO_ROOT, project.dir).split("\\").join("/");
+        return rel === "" || rel.startsWith("..") ? "" : rel + "/";
+      })();
+      const datasource = params.datasource;
+      const result = reverseSource({
+        runner,
+        datasource,
+        ...(params.schema !== undefined ? { schema: params.schema } : {}),
+        tables: params.tables,
+        proposalPath: `${relDir}reverse-${datasource}.dbml`,
+      });
 
-  return [upsertTable, setMetadata, removeTable];
+      const lines = [
+        result.ok
+          ? `逆向完成（提议区，未写盘）：${result.tables.length} 表 / ${result.foreignKeys.length} 关系 → ${result.path}`
+          : `逆向未完成：${result.findings.map((f) => `${f.code} ${f.message}`).join(" | ")}`,
+      ];
+      if (result.ok) {
+        lines.push(
+          `证据台账（${result.evidence.length} 条）：` +
+            result.evidence.map((e) => `${e.kind} ⇒ ${e.subject}(conf=${e.confidence})`).join("；"),
+          `提议区（${result.proposals.length} 条 pending，采纳才进正式模型）：` +
+            result.proposals.map((p) => `${p.kind} ${p.subject}`).join("；"),
+          `类型归一改写 ${result.rewrites.length} 处（RV-004 会逐条 info）：` +
+            result.rewrites.slice(0, 6).map((r) => `${r.table}.${r.field} ${r.before}→${r.after}`).join("；"),
+          "FK 基数一律 unknown（SQL 不表达基数）—— 交人工确认后写 cardinality"
+        );
+      }
+      const props = result.findings.filter((f) => f.severity !== "info" && f.severity !== "unknown").slice(0, 10);
+      if (props.length > 0)
+        lines.push(`findings：\n${props.map((f) => `  ${f.severity.toUpperCase()} ${f.code} ${f.message}`).join("\n")}`);
+      if (result.ok) lines.push("提议区 DSL：", result.dsl);
+      return textResult(lines.join("\n"));
+    },
+  });
+
+  return [upsertTable, setMetadata, removeTable, reverseSourceTool];
 }

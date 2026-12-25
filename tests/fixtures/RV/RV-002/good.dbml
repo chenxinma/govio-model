@@ -1,0 +1,10 @@
+// RV-002 good：名称相似之外还有值重叠证据（explore:overlap）→ 不命中
+Table customer {
+  id bigint [pk]
+  region_code varchar(10)
+}
+Table orders {
+  id bigint [pk]
+  region_code varchar(10)
+}
+Ref: customer.region_code < orders.region_code [cardinality: "1:N", evidence: "name:similarity=0.91, explore:overlap=0.83", confidence: 0.91]

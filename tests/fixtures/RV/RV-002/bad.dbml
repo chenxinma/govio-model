@@ -1,0 +1,10 @@
+// RV-002 bad：关系的证据只有名称相似度（name:similarity）→ info 命中，不足以定论
+Table customer {
+  id bigint [pk]
+  region_code varchar(10)
+}
+Table orders {
+  id bigint [pk]
+  region_code varchar(10)
+}
+Ref: customer.region_code < orders.region_code [cardinality: "1:N", evidence: "name:similarity=0.91", confidence: 0.91]

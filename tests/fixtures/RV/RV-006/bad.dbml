@@ -1,0 +1,5 @@
+// RV-006 bad：提议区还有未处理的构件（见同目录 reverse.json：decision = pending）→ info 命中
+Table proposal_target {
+  id bigint [pk]
+  customer_id bigint
+}

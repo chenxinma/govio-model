@@ -1,0 +1,4 @@
+{
+  "_comment": "RV-005 的 Tier-2 输入（D28）：图谱/TDS 元数据快照只登记了 shop.sales.customers。缺这份快照时 RV-005 降 unknown，不误报。",
+  "graph": { "tables": ["shop.sales.customers"] }
+}

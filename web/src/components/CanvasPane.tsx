@@ -22,6 +22,7 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { CANVAS_VIEWS, anchorOfTable, groupOf, sortGroups, tableAtLine, viewLayout } from "../../../shared/canvas.ts";
 import { basename } from "../path.ts";
 import { SEVERITY_LETTER, worstSeverity } from "../severity.ts";
 import { useStore } from "../store.ts";
@@ -83,7 +84,19 @@ interface TableNodeData extends Record<string, unknown> {
   showFields: boolean;
   /** 超长字段列表是否已展开 */
   expanded: boolean;
+  /** 是否显示字段类型（物理视图才显示） */
+  showTypes: boolean;
+  /** 当前光标所在节点（A5 反向定位：DSL 行 → 节点高亮） */
+  active: boolean;
   onToggleExpand: (tableName: string) => void;
+}
+
+/** 分组头节点数据（分组折叠布局；点它折叠/展开该组） */
+interface GroupNodeData extends Record<string, unknown> {
+  label: string;
+  count: number;
+  collapsed: boolean;
+  onToggle: (key: string) => void;
 }
 
 /** 从 metadata 取 definition 描述（非字符串/空白 → 空串） */
@@ -96,7 +109,7 @@ function TableNode({ data }: NodeProps) {
   const d = data as unknown as TableNodeData;
   const tableLabel = d.display === "desc" && d.description !== "" ? d.description : d.name;
   return (
-    <div className="table-card">
+    <div className={`table-card${d.active ? " table-card-active" : ""}`}>
       {/* xyflow 的边必须锚在节点 handle 上：没有 handle 边根本不渲染。
           上 target 下 source 单 handle：边方向（ref 朝向）MVP 不表达，
           视觉 handle 在 CSS 里隐藏，只作锚点。 */}
@@ -128,7 +141,7 @@ function TableNode({ data }: NodeProps) {
               return (
                 <li key={f.name} title={f.description !== "" ? `${f.name} — ${f.description}` : f.name}>
                   <span className="field-label">{label}</span>
-                  <span className="field-type">{f.type}</span>
+                  {d.showTypes && <span className="field-type">{f.type}</span>}
                 </li>
               );
             })}
@@ -152,7 +165,26 @@ function TableNode({ data }: NodeProps) {
   );
 }
 
-const nodeTypes = { table: TableNode };
+function GroupNode({ data }: NodeProps) {
+  const d = data as unknown as GroupNodeData;
+  return (
+    <button
+      type="button"
+      className={`canvas-group${d.collapsed ? " canvas-group-collapsed" : ""}`}
+      title={d.collapsed ? "展开分组" : "折叠分组"}
+      onClick={(e) => {
+        e.stopPropagation();
+        d.onToggle(d.label);
+      }}
+    >
+      <span className="canvas-group-caret">{d.collapsed ? "▸" : "▾"}</span>
+      <span className="canvas-group-label">{d.label}</span>
+      <span className="canvas-group-count t-caption">{d.count}</span>
+    </button>
+  );
+}
+
+const nodeTypes = { table: TableNode, group: GroupNode };
 
 export function CanvasPane() {
   const model = useStore((s) => s.model);
@@ -176,6 +208,19 @@ export function CanvasPane() {
     });
   }, []);
 
+  const view = useStore((s) => s.canvasView);
+  const setCanvasView = useStore((s) => s.setCanvasView);
+  const collapsedGroups = useStore((s) => s.collapsedGroups);
+  const toggleGroup = useStore((s) => s.toggleGroup);
+  const cursor = useStore((s) => s.cursor);
+  const layout = viewLayout(view);
+
+  // A5 反向定位：DSL 光标落进哪个 Table 块 → 高亮哪个节点（纯函数在 shared/canvas.ts）
+  const activeTable = useMemo(
+    () => (cursor ? tableAtLine(anchors, cursor.path, cursor.line) : null),
+    [anchors, cursor]
+  );
+
   const { nodes, edges } = useMemo(() => {
     const tables: TableJson[] = model?.schemas?.flatMap((s) => s.tables ?? []) ?? [];
     const refs = model?.schemas?.flatMap((s) => s.refs ?? []) ?? [];
@@ -183,7 +228,16 @@ export function CanvasPane() {
     // 输入序确定（表名排序）→ dagre 同输入同布局（A1）
     const sorted = [...tables].sort((a, b) => (a.name < b.name ? -1 : 1));
 
-    const outNodes: Node[] = sorted.map((t) => {
+    // 分组（概念视图不分组）：分组键与顺序都走 shared/canvas.ts 的纯函数
+    const groupOfTable = new Map<string, string>();
+    for (const t of sorted) groupOfTable.set(t.name, groupOf(t.metadata, layout.groupBy));
+    const groups = sortGroups([...groupOfTable.values()], layout.groupBy);
+    const isCollapsed = (key: string): boolean =>
+      key !== "" && collapsedGroups[key] !== undefined;
+
+    const visibleTables = sorted.filter((t) => !isCollapsed(groupOfTable.get(t.name) ?? ""));
+
+    const outNodes: Node[] = visibleTables.map((t) => {
       const fields = (t.fields ?? []).map((f) => ({
         name: f.name,
         type: f.type?.type_name ?? "",
@@ -212,16 +266,19 @@ export function CanvasPane() {
           path: anchor?.path ?? "",
           line: anchor?.line ?? 0,
           column: anchor?.column ?? 0,
-          display,
-          showFields,
+          // 视图策略（四视图）单点决定：字段/类型/标题口径
+          display: layout.tableLabel === "desc" && display === "name" ? "desc" : display,
+          showFields: layout.showFields && showFields,
+          showTypes: layout.showTypes,
+          active: activeTable === t.name,
           expanded: expanded.has(t.name),
           onToggleExpand: toggleExpand,
         } satisfies TableNodeData,
       };
     });
 
-    // 边：refs 的 endpoints（两端表都存在才连）；既进 xyflow 渲染也进 dagre 分层
-    const tableIds = new Set(sorted.map((t) => `table:${t.name}`));
+    // 边：refs 的 endpoints（两端表都存在且都可见才连）
+    const tableIds = new Set(outNodes.map((n) => n.id));
     const outEdges: Edge[] = [];
     refs.forEach((r, i) => {
       const [from, to] = r.endpoints ?? [];
@@ -232,8 +289,37 @@ export function CanvasPane() {
       }
     });
 
-    return { nodes: layoutWithDagre(outNodes, outEdges), edges: outEdges };
-  }, [model, anchors, findings, display, showFields, expanded, toggleExpand]);
+    const laid = layoutWithDagre(outNodes, outEdges);
+
+    // 分组头节点：放在该组最上最左的成员之上（确定性：成员按表名序）
+    const groupNodes: Node[] = [];
+    if (layout.groupBy !== "none") {
+      for (const key of groups) {
+        const members = laid.filter((n) => groupOfTable.get(String((n.data as TableNodeData).name)) === key);
+        const data: GroupNodeData = {
+          label: key,
+          count: members.length,
+          collapsed: isCollapsed(key),
+          onToggle: toggleGroup,
+        };
+        const x = members.length > 0 ? Math.min(...members.map((m) => m.position.x)) : 0;
+        const y = members.length > 0 ? Math.min(...members.map((m) => m.position.y)) - 44 : 0;
+        groupNodes.push({
+          id: `group:${key}`,
+          type: "group",
+          position: { x, y },
+          data,
+          draggable: false,
+          selectable: false,
+        });
+      }
+    }
+
+    return { nodes: [...groupNodes, ...laid], edges: outEdges };
+  }, [
+    model, anchors, findings, display, showFields, expanded, toggleExpand,
+    layout, collapsedGroups, toggleGroup, activeTable,
+  ]);
 
   // 数据到位/变化后重新适配视口（展开/折叠字段不重适配）
   useEffect(() => {
@@ -347,6 +433,26 @@ export function CanvasPane() {
   return (
     <div className="canvas-body">
       <div className="canvas-wrap">
+        <div className="canvas-toolbar">
+        <div className="canvas-view-toggle" role="group" aria-label="画布视图（只读）">
+          {CANVAS_VIEWS.map((v) => (
+            <button
+              key={v.view}
+              type="button"
+              className={`button-small${view === v.view ? " canvas-view-toggle-active" : ""}`}
+              aria-pressed={view === v.view}
+              title={v.title}
+              onClick={() => setCanvasView(v.view)}
+            >
+              {v.label}
+            </button>
+          ))}
+        </div>
+        {activeTable !== null && (
+          <div className="canvas-locate-hint t-caption" title="DSL 光标所在表（DSL 行 → 节点反向定位）">
+            DSL 行 → 表：{activeTable}
+          </div>
+        )}
         <div className="canvas-view-toggle" role="group" aria-label="画布显示内容">
           <button
             type="button"
@@ -376,6 +482,7 @@ export function CanvasPane() {
             字段
           </button>
         </div>
+        </div>
         <ReactFlow
           onInit={setFlow}
           nodes={nodes}
@@ -387,10 +494,8 @@ export function CanvasPane() {
           minZoom={0.1}
           onNodeClick={(_event, node) => {
             if (node.type !== "table") return;
-            const d = node.data as unknown as TableNodeData;
-            if (d.path && d.line > 0) {
-              requestLocate({ path: d.path, line: d.line, column: d.column });
-            }
+            const pos = anchorOfTable(anchors, String((node.data as TableNodeData).name));
+            if (pos) requestLocate({ path: pos.path, line: pos.line, column: pos.column });
           }}
         />
       </div>

@@ -1,0 +1,4 @@
+// RV-005 good：source 已在图谱/TDS 元数据里登记（见同目录 reverse.json 的 graph.tables）→ 不命中
+Table registered_source [source: "shop.sales.customers", evidence: "info_schema:table", confidence: 1] {
+  id bigint [pk]
+}

@@ -9,6 +9,8 @@
  *   在 `models/<slug>` 生成工程 → ready(+catalog) → check(0 表) → save 写盘 →
  *   project_list 包含它且按 name 排序 → 重名 create 被拒且不覆盖 → project_open 切回
  *   models/sample → 路径穿越被拒 → project_open 切回新建工程。
+ * Phase 3（M6 逆向 → 画布，stub govio-cli）：逆向产物作为 drafts 送 check → 画布出节点、
+ *   FK 基数 unknown、evidence 可见、锚点能双向定位；磁盘未被改动（提议区不进正式模型）。
  *   结束时删除临时工程目录（不污染仓库；样例工程文件只读不写）。
  * 任何一步不符 → 退出码 1。
  */
@@ -20,6 +22,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
 import { phase1Keys } from "../src/dsl/metadata.ts";
+import { nodeScriptRunner } from "../src/reverse/cli.ts";
+import { reverseSource } from "../src/reverse/pipeline.ts";
+import { tableAtLine } from "../shared/canvas.ts";
 import type { ProjectSummary, WSServerMessage } from "../shared/ws-protocol.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -333,6 +338,46 @@ async function main(): Promise<void> {
   const sc = JSON.parse(scMsg.text) as { schema?: string };
   if (sc.schema !== "govio-scorecard/v1") fail(`导出 scorecard schema 错：${sc.schema}`);
   console.log("✓ 报告导出：说明书 12 节 + Scorecard JSON");
+
+  // 2.11) M6 逆向 → 画布（stub govio-cli）：提议区文本进 draft，画布出节点、基数 unknown、evidence 可见
+  const reverse = reverseSource({
+    runner: nodeScriptRunner(join(REPO_ROOT, "tests", "fixtures", "reverse", "govio-cli-stub.mjs")),
+    datasource: "shop",
+    schema: "sales",
+    tables: ["customers", "orders"],
+  });
+  if (!reverse.ok) fail(`逆向（stub）失败：${reverse.findings.map((f) => f.code + " " + f.message).join(";")}`);
+  c2.send({ type: "check", drafts: { [createdEntryRel]: reverse.dsl } });
+  const rRev = await c2.next("check_result") as Extract<WSServerMessage, { type: "check_result" }>;
+  if (!rRev.result.ok) fail(`逆向 draft check 不 ok：${rRev.result.findings.map((f) => f.message).join(";")}`);
+  const revTables = Object.keys(rRev.result.anchors.tables).sort();
+  if (JSON.stringify(revTables) !== JSON.stringify(["customers", "orders"]))
+    fail(`画布节点应为 customers/orders，实际 ${JSON.stringify(revTables)}`);
+  const revModel = rRev.result.model;
+  const revTablesJson = revModel?.schemas?.flatMap((s) => s.tables ?? []) ?? [];
+  if (revTablesJson.length !== 2 || revTablesJson.some((t) => (t.fields ?? []).length !== 4))
+    fail("逆向节点字段数不对（应 2 表 × 4 列）");
+  for (const t of revTablesJson) {
+    if (String(t.metadata?.["evidence"]?.value ?? "") !== "info_schema:table")
+      fail(`节点 ${t.name} 缺表级 evidence（画布上应可见）`);
+    if (!String(t.metadata?.["source"]?.value ?? "").startsWith("shop.sales."))
+      fail(`节点 ${t.name} 缺 source 溯源`);
+  }
+  const revRefs = revModel?.schemas?.flatMap((s) => s.refs ?? []) ?? [];
+  if (revRefs.length !== 1) fail(`逆向关系应为 1 条，实际 ${revRefs.length}`);
+  if (revRefs[0]?.metadata?.["cardinality"]?.value !== "unknown") fail("FK 基数应显示 unknown（D8）");
+  if (!String(revRefs[0]?.metadata?.["evidence"]?.value ?? "").startsWith("info_schema:fk:")) fail("ref 级 evidence 应可见");
+  // 双向定位：表块行 → 节点
+  for (const t of revTables) {
+    const range = rRev.result.anchors.ranges[t];
+    if (!range) fail(`逆向节点 ${t} 缺块行范围`);
+    if (tableAtLine(rRev.result.anchors, range.path, range.startLine) !== t)
+      fail(`表块行未映回节点 ${t}（双向定位失效）`);
+  }
+  // 提议区不进正式模型：磁盘仍是 smoke_item
+  if (!readFileSync(join(createdDir, "main.dbml"), "utf8").includes("smoke_item"))
+    fail("逆向 draft 污染了磁盘（提议区不得落盘）");
+  console.log(`✓ M6 逆向 → 画布：节点 ${revTables.join("/")}，FK 基数 unknown，evidence 可见，双向定位可用，磁盘未改`);
 
   await c2.close();
   cleanup();

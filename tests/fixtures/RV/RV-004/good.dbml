@@ -1,0 +1,6 @@
+// RV-004 good：类型已是小写（归一后 / 手写规范）→ 归一 pass 无改写，不命中
+Table rv004_good {
+  id bigint [pk]
+  code varchar(32)
+  amount decimal(18,2)
+}

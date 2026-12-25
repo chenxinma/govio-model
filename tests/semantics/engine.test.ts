@@ -98,13 +98,14 @@ describe("规范包加载（CM-003/004/007/009 的判据来源）", () => {
 });
 
 describe("注册表与码表对齐（D24/D30）", () => {
-  it("已实现规则 = 38 条（CM 9 · N3 13 · XS 7 · CV 1 · PH 8；N3-004/CV-009/DQ 按 owner 裁决不做），且码号都在产品码表里", () => {
+  it("已实现规则 = 44 条（CM 9 · N3 13 · XS 7 · CV 1 · PH 8 · RV 6；N3-004/CV-009/DQ 按 owner 裁决不做），且码号都在产品码表里", () => {
     assert.deepEqual(implementedCodes(), [
       "CM-001", "CM-002", "CM-003", "CM-004", "CM-005", "CM-006", "CM-007", "CM-008", "CM-009",
       "CV-004",
       "N3-001", "N3-002", "N3-003", "N3-005", "N3-006", "N3-007",
       "N3-008", "N3-009", "N3-010", "N3-011", "N3-012", "N3-013", "N3-014",
       "PH-001", "PH-002", "PH-003", "PH-004", "PH-005", "PH-006", "PH-007", "PH-008",
+      "RV-001", "RV-002", "RV-003", "RV-004", "RV-005", "RV-006",
       "XS-001", "XS-004", "XS-005", "XS-006", "XS-007", "XS-008", "XS-009",
     ]);
     const { checks } = loadDefaultChecks();
@@ -119,14 +120,18 @@ describe("注册表与码表对齐（D24/D30）", () => {
     assert.throws(() => buildRegistry([...ALL_RULES, ALL_RULES[0]!]), /重复注册/);
   });
 
-  it("每条已实现规则在码表里都是 phase 1、enabled，needs 只有 [dsl] 或 [dsl, stats]（PH-003/004 需统计素材）", () => {
+  it("每条已实现规则在码表里都是 phase 1 且 enabled；Tier-0 组只有 dsl，PH-003/004 需 stats，RV 组要 reverse", () => {
     const { checks } = loadDefaultChecks();
     for (const code of implementedCodes()) {
       const c = checks.find((x) => x.code === code)!;
       assert.equal(c.phase, 1, `${code} 应是 phase 1`);
       assert.equal(c.enabled, true, `${code} 应 enabled`);
-      const expected = code === "PH-003" || code === "PH-004" ? ["dsl", "stats"] : ["dsl"];
-      assert.deepEqual(c.needs, expected, `${code} 的 needs 应是 ${expected.join("+")}`);
+      if (code.startsWith("RV-")) {
+        assert.ok(c.needs.includes("reverse"), `${code} 需要逆向输入（needs 含 reverse）`);
+      } else {
+        const expected = code === "PH-003" || code === "PH-004" ? ["dsl", "stats"] : ["dsl"];
+        assert.deepEqual(c.needs, expected, `${code} 的 needs 应是 ${expected.join("+")}`);
+      }
     }
   });
 });
@@ -157,14 +162,17 @@ describe("样例工程：三主题域（M1 演示语料，含故意植入的 N3 
     assert.ok(cm5.some((f) => /term_id/.test(f.message) && /消歧/.test(f.message)));
   });
 
-  it("除 PH-003/004（缺统计素材被 skip）外，已实现规则全部执行（既没被 skip 也没落在 unimplemented）", () => {
+  it("已实现规则全部有判定状态（PH-003/004 缺统计素材、RV 组缺逆向输入被 skip 并记 unknown；其余真跑）", () => {
     const needStats = new Set(["PH-003", "PH-004"]);
     for (const code of implementedCodes()) {
       assert.ok(!r.rules.unimplemented.includes(code), `${code} 不该在 unimplemented 里`);
       assert.ok(code in r.rules.states, `${code} 应有判定状态`);
-      if (needStats.has(code))
+      if (code.startsWith("RV-")) {
+        assert.ok(r.rules.skipped.some((s) => s.code === code), `${code} 无逆向输入应被 skip`);
+        assert.equal(r.rules.states[code], "unknown", `${code} 缺输入应记 unknown`);
+      } else if (needStats.has(code)) {
         assert.ok(r.rules.skipped.some((s) => s.code === code), `${code} 缺统计素材应被 skip（降 unknown）`);
-      else assert.ok(!r.rules.skipped.some((s) => s.code === code), `${code} 只需 dsl，不该被 skip`);
+      } else assert.ok(!r.rules.skipped.some((s) => s.code === code), `${code} 只需 dsl，不该被 skip`);
     }
   });
 

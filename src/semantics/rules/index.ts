@@ -14,14 +14,16 @@ import { N3_RULES } from "./n3.ts";
 import { XS_RULES } from "./xs.ts";
 import { CV_RULES } from "./cv.ts";
 import { PH_RULES } from "./ph.ts";
+import { RV_RULES } from "./rv.ts";
 
 /**
- * 全部已实现规则：CM 9 + N3 13 + XS 7 + CV 1 + PH 8 = 38 条。
+ * 全部已实现规则：CM 9 + N3 13 + XS 7 + CV 1 + PH 8 + RV 6 = 44 条。
  * owner 2026-12-24 裁决：N3-004（放弃）、CV-009（允许空主题域）、DQ 组（不做检查规则，仅保留与数据库设计的关联）。
  * PH 组随 M4（lowering + 五方言 DDL）落地：001/002/007 需目标方言（model.yaml 的 targets），003/004 需统计素材。
+ * M6：RV 组 6 条（RV-007 实库漂移延后二期，D21/D30）。
  */
 export const ALL_RULES: readonly RuleDefinition[] = [
-  ...CM_RULES, ...N3_RULES, ...XS_RULES, ...CV_RULES, ...PH_RULES,
+  ...CM_RULES, ...N3_RULES, ...XS_RULES, ...CV_RULES, ...PH_RULES, ...RV_RULES,
 ];
 
 export function buildRegistry(rules: readonly RuleDefinition[] = ALL_RULES): RuleRegistry {

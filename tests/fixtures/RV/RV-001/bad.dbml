@@ -1,0 +1,9 @@
+// RV-001 bad：逆向回填了 evidence 却没有 cardinality（SQL 不表达基数，D8）→ info 命中，进人工确认清单
+Table customer {
+  id bigint [pk]
+}
+Table orders {
+  id bigint [pk]
+  customer_id bigint
+}
+Ref: customer.id < orders.customer_id [evidence: "info_schema:fk:fk_orders_customer", confidence: 1]
