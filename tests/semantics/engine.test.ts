@@ -98,12 +98,11 @@ describe("规范包加载（CM-003/004/007/009 的判据来源）", () => {
 });
 
 describe("注册表与码表对齐（D24/D30）", () => {
-  it("已实现规则 = M2 的 35 条（CM 9 · N3 14 · XS 7 · DQ 3 · CV 2），且码号都在产品码表里", () => {
+  it("已实现规则 = 30 条（CM 9 · N3 13 · XS 7 · CV 1；N3-004/CV-009/DQ 按 owner 裁决不做），且码号都在产品码表里", () => {
     assert.deepEqual(implementedCodes(), [
       "CM-001", "CM-002", "CM-003", "CM-004", "CM-005", "CM-006", "CM-007", "CM-008", "CM-009",
-      "CV-004", "CV-009",
-      "DQ-001", "DQ-004", "DQ-011",
-      "N3-001", "N3-002", "N3-003", "N3-004", "N3-005", "N3-006", "N3-007",
+      "CV-004",
+      "N3-001", "N3-002", "N3-003", "N3-005", "N3-006", "N3-007",
       "N3-008", "N3-009", "N3-010", "N3-011", "N3-012", "N3-013", "N3-014",
       "XS-001", "XS-004", "XS-005", "XS-006", "XS-007", "XS-008", "XS-009",
     ]);
@@ -156,7 +155,7 @@ describe("样例工程：三主题域（M1 演示语料，含故意植入的 N3 
     assert.ok(cm5.some((f) => /term_id/.test(f.message) && /消歧/.test(f.message)));
   });
 
-  it("35 条已实现规则全部执行（既没被 skip 也没落在 unimplemented）", () => {
+  it("30 条已实现规则全部执行（既没被 skip 也没落在 unimplemented）", () => {
     for (const code of implementedCodes()) {
       assert.ok(!r.rules.unimplemented.includes(code), `${code} 不该在 unimplemented 里`);
       assert.ok(code in r.rules.states, `${code} 应有判定状态`);
@@ -166,6 +165,8 @@ describe("样例工程：三主题域（M1 演示语料，含故意植入的 N3 
 
   it("未实现的规则如实登记在 unimplemented（M2 之后的进度看板，不是漏跑）", () => {
     assert.ok(r.rules.unimplemented.includes("GV-001"), "GV 组（M3）尚未实现");
+    assert.ok(r.rules.unimplemented.includes("N3-004"), "N3-004 按 owner 裁决不做");
+    assert.ok(r.rules.unimplemented.includes("DQ-001"), "DQ 组按 owner 裁决不做检查规则");
     // 账要平：enabled = 已实现 + SC 后置五条 + 缺输入被 skip + 尚未实现（不重不漏）
     const enabled = r.checks.filter((c) => c.enabled).length;
     assert.equal(enabled, 93);

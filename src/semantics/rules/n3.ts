@@ -11,7 +11,7 @@
  *     （同名表出现在多个 schema，FK 指向无法确定 —— 实测这种 DSL 能解析通过）。
  *   · 定位走 anchors（F7）：表/字段给真实行列，否则 PR 行内评论（A7）指不到具体那一行。
  */
-import { ok, paramNumber, paramStrings, unknown, unknownSilent, violation, violations } from "../rule.ts";
+import { ok, paramNumber, unknown, unknownSilent, violation, violations } from "../rule.ts";
 import type { FieldCtx, ModelCtx, RefCtx, RuleDefinition, RuleResult, TableCtx } from "../rule.ts";
 import { baseType } from "../naming-pack.ts";
 import { fieldAt, modelAt, refAt, tableAt } from "./anchors.ts";
@@ -101,30 +101,6 @@ const N3014: RuleDefinition = {
       `N3-002（部分依赖）/ N3-003（传递依赖）/ N3-010（冗余列）因此无法判定，降 unknown 进人工确认清单。` +
       `补 dependencies: "determinant>dependent" 后即可自动判定`,
       tableAt(ctx, ctx.table.name)
-    );
-  },
-};
-
-// ---- N3-004 重复组/多值列（error）----
-// 判据是「一列存多值」；列内容不可见，故用**规范包式可配置名单**（不是同义词猜测）：
-// params.multivalue_name_patterns 命中 + 字符/JSON 类型，且未挂 code_set（挂了的是码值域，不是多值）
-const N3004: RuleDefinition = {
-  code: "N3-004",
-  scope: "field",
-  run: (ctx: FieldCtx) => {
-    const patterns = paramStrings(ctx, "multivalue_name_patterns");
-    if (patterns.length === 0) return unknownSilent();
-    const t = baseType(ctx.typeName);
-    const stringish = ["varchar", "char", "character", "nvarchar", "text", "clob", "json", "jsonb"]
-      .includes(t);
-    if (!stringish) return ok();
-    if (ctx.fstr("code_set") !== undefined || ctx.fstr("allowed_values") !== undefined) return ok();
-    const hit = patterns.find((p) => new RegExp(p, "i").test(ctx.field.name));
-    if (!hit) return ok();
-    return violation(
-      `${ctx.table.name}.${ctx.field.name}：列名命中多值列名单（${hit}）且类型为 ${t} —— ` +
-      `单列存逗号分隔值 / JSON 数组违反 1NF（重复组），应拆子表或建关联表`,
-      fieldAt(ctx, ctx.table.name, ctx.field.name)
     );
   },
 };
@@ -358,6 +334,6 @@ const N3013: RuleDefinition = {
 };
 
 export const N3_RULES: readonly RuleDefinition[] = [
-  N3001, N3002, N3003, N3014, N3004, N3005, N3006, N3007,
+  N3001, N3002, N3003, N3014, N3005, N3006, N3007,
   N3008, N3009, N3010, N3011, N3012, N3013,
 ];

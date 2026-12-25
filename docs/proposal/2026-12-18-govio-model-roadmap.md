@@ -535,18 +535,18 @@ scripts/verify-determinism.ts  # A1 判据的一半（已改为闭包感知，�
 
 ---
 
-## 14. M2 完成实测记录（2026-12-24，35 条规则 + 夹具 + PR 格式）
+## 14. M2 完成实测记录（2026-12-24，30 条规则 + 夹具 + PR 格式）
 
 ### 14.1 出口判据达成情况
 
 | 判据 | 结果 | 证据 |
 |---|---|---|
-| 35 条规则全部实现（CM 9 · N3 14 · XS 7 · DQ 3 · CV 2） | ✅ | `src/semantics/rules/{cm,n3,xs,dq,cv}.ts` + `rules/model-index.ts`；severity/enabled/params 全部读 `checks.default.yaml` |
-| 每条规则 ≥1 用例（夹具目录名 = 码号） | ✅ | `tests/fixtures/**` 35 组共 70 份 DBML + `CM-009/pack.yaml` |
-| 五组各 ≥2 违例命中、正确样本零误报 | ✅ | `tests/semantics/fixtures.test.ts` 43 条断言（bad 必中、good 零误报、缺夹具失败、双跑一致） |
+| 已实现 30 条规则（CM 9 · N3 13 · XS 7 · CV 1） | ✅ | `src/semantics/rules/{cm,n3,xs,cv}.ts` + `rules/model-index.ts`；severity/enabled/params 全部读 `checks.default.yaml`。另按 owner 2026-12-24 裁决不做 5 条（N3-004 / CV-009 / DQ-001 / DQ-004 / DQ-011） |
+| 每条已实现规则 ≥1 用例（夹具目录名 = 码号） | ✅ | `tests/fixtures/**` 30 组共 60 份 DBML + `CM-009/pack.yaml` |
+| 违例命中、正确样本零误报 | ✅ | `tests/semantics/fixtures.test.ts`（bad 必中、good 零误报、缺夹具失败、双跑一致；CM/N3/XS 每组 ≥2 条，CV 仅 CV-004） |
 | A7 PR 评论格式 golden 绿 | ✅ | `src/semantics/report-format.ts` + `tests/semantics/golden/pr-comments.txt`（`path:line:code:message`） |
-| verify 链接入 | ✅ | 新增 `verify:fixtures` 接入 `npm run verify`；`verify:catalog` 报告夹具覆盖 35/93（其余 58 条属 M3/M7 未实现，仅报告不阻塞） |
-| 合并后全量门禁 | ✅ | 与 M5 合并后 `npm test` 287 通过，`npm run verify` exit 0 |
+| verify 链接入 | ✅ | 新增 `verify:fixtures` 接入 `npm run verify`；`verify:catalog` 报告夹具覆盖 30/93（其余 63 条为未实现/不做，仅报告不阻塞） |
+| 合并后全量门禁 | ✅ | 裁决后 `npm test` 282 通过，`npm run verify` exit 0 |
 
 ### 14.2 实测契约事实（已钉进代码与夹具）
 
@@ -556,14 +556,16 @@ scripts/verify-determinism.ts  # A1 判据的一半（已改为闭包感知，�
 
 ### 14.3 口径约定与未完成项（诚实记账）
 
+**owner 2026-12-24 裁决（M2 后范围收紧）**：
+- **N3-004（重复组/多值列）放弃**，本项目内不做（已移除规则、夹具与 params）。
+- **CV-009（空主题域）允许空主题域存在**，不做检查（已移除规则与夹具）。
+- **DQ 组（质量规则）在本项目仅保留 `dq_rules` 等 metadata 与数据库设计的关联，不作为检查规则**（已移除 `rules/dq.ts` 与 DQ 夹具；M2 已实现的 DQ-001/004/011 与 M7 计划的其余 DQ 均不纳入检查）。
+
 | # | 项 | 说明 |
 |---|---|---|
-| H1 | N3-004（多值列） | 列内容不可见，判据用可配置名单 `params.multivalue_name_patterns`（默认匹配 tags/list/items/csv/multi_*/..._ids 等）；企业不接受需扩 metadata 键或调名单 |
-| H2 | CV-009（空主题域） | DBML 无「主题域」原语：表级 `domain` 由有表定义，故空主题域只能由 `TableGroup` 声明但 0 表来表达 |
-| H3 | DQ-011（阈值不可测） | 用可配置名单 `params.vague_threshold_terms`（少量/部分/大约/左右/…）匹配 `dq_rules.threshold` 文本，不做同义词猜测 |
-| H4 | XS-005/006/007 | 仅当上下游表同处一个工程时可比对；跨工程映射（XS-010 二期）落地后需扩展解析 |
-| H5 | models/sample | 保留故意植入的 N3-003 违例作演示语料，`gate.pass = false` 属预期（owner 2026-12-24 确认保持现状） |
-| H6 | 未实现规则 | M3/M7 的 24 条 enabled 规则如实留在 `unimplemented`；进度断言：35 实现 + 5 SC 后置 + 29 skip + 24 未实现 = 93 |
+| H1 | XS-005/006/007 | 仅当上下游表同处一个工程时可比对；跨工程映射（XS-010 二期）落地后需扩展解析 |
+| H2 | models/sample | 保留故意植入的 N3-003 违例作演示语料，`gate.pass = false` 属预期（owner 2026-12-24 确认保持现状） |
+| H3 | 未实现/不做规则 | 30 实现 + 5 SC 后置 + 29 skip + 29 未实现（含上述 5 条不做项与 M3/M7 的 24 条） = enabled 93 |
 
 ---
 

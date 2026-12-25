@@ -37,8 +37,8 @@ const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const FIXTURES = "tests/fixtures";
 const DEFAULT_PACK = fileURLToPath(new URL("../../config/naming.default.yaml", import.meta.url));
 
-/** M2 五组（A4：每组 ≥2 条违例、正确样本零误报） */
-const M2_GROUPS = ["CM", "N3", "XS", "DQ", "CV"] as const;
+/** 已实现规则码组（A4：每组 ≥2 条违例、正确样本零误报；DQ/N3-004/CV-009 按 owner 裁决不做） */
+const M2_GROUPS = ["CM", "N3", "XS"] as const;
 
 function manifestFor(entry: string): ModelManifest {
   return {
@@ -88,10 +88,10 @@ function runFixture(dir: string, file: string, packOverride?: string): FixtureRu
 const hit = (r: FixtureRun, code: string) => r.findings.filter((f) => f.code === code);
 
 describe("夹具目录完整性（enabled 且已实现的规则逐条要有夹具）", () => {
-  it("35 条 M2 规则全部已实现，且每条都有 bad/good 两份夹具", () => {
+  it("30 条已实现规则都有 bad/good 两份夹具", () => {
     const { checks } = loadDefaultChecks();
     const codes = implementedCodes();
-    assert.deepEqual(codes.length, 35, `已实现规则应 35 条，实际 ${codes.length}`);
+    assert.deepEqual(codes.length, 30, `已实现规则应 30 条，实际 ${codes.length}`);
 
     const missing: string[] = [];
     for (const code of codes) {
@@ -104,17 +104,17 @@ describe("夹具目录完整性（enabled 且已实现的规则逐条要有夹�
     assert.deepEqual(missing, [], `缺夹具：${missing.join(", ")}`);
   });
 
-  it("五组（CM/N3/XS/DQ/CV）各有 ≥2 条规则，覆盖 A4 的「每组 ≥2 违例」", () => {
+  it("CM/N3/XS 每组 ≥2 条规则，CV 仅 CV-004；DQ 组不做检查规则", () => {
     const codes = implementedCodes();
     for (const g of M2_GROUPS) {
       const n = codes.filter((c) => c.startsWith(`${g}-`)).length;
       assert.ok(n >= 2, `${g} 组应有 ≥2 条规则，实际 ${n}`);
     }
     assert.equal(codes.filter((c) => c.startsWith("CM-")).length, 9);
-    assert.equal(codes.filter((c) => c.startsWith("N3-")).length, 14);
+    assert.equal(codes.filter((c) => c.startsWith("N3-")).length, 13);
     assert.equal(codes.filter((c) => c.startsWith("XS-")).length, 7);
-    assert.equal(codes.filter((c) => c.startsWith("DQ-")).length, 3);
-    assert.equal(codes.filter((c) => c.startsWith("CV-")).length, 2);
+    assert.equal(codes.filter((c) => c.startsWith("DQ-")).length, 0);
+    assert.equal(codes.filter((c) => c.startsWith("CV-")).length, 1);
   });
 });
 
@@ -165,11 +165,10 @@ describe("判据来自配置，不是写死（D30）", () => {
     assert.ok(fallback.every((f) => f.severity === "unknown"), "默认包没配 domain 前缀 → 只降 unknown，不报违规");
   });
 
-  it("N3-004 多值列名单来自 params：把 config 换成空名单后不再报违规（只降 unknown）", () => {
+  it("CM-009 判据来自配置（已删除 N3-004；本组保留配置驱动回归）", () => {
     const { checks } = loadDefaultChecks();
-    const def = checks.find((c) => c.code === "N3-004")!;
-    assert.ok(Array.isArray(def.params.multivalue_name_patterns) && def.params.multivalue_name_patterns.length > 0,
-      "N3-004 的名单必须来自 checks.default.yaml 的 params");
+    const def = checks.find((c) => c.code === "CM-002")!;
+    assert.ok(typeof def.params.max_identifier_chars === "number", "CM-002 阈值必须来自 checks.default.yaml 的 params");
   });
 });
 
