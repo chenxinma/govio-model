@@ -2,8 +2,8 @@
  * 中栏画布（只读，D26）：@xyflow/react。
  * 节点 = 表卡片（名称 sans bold、kind/domain mono caption、字段 mono 小字、
  * 右上 worst-severity 徽标 + findings 计数）；边 = model refs 的 endpoints 连线。
- * 布局：dagre 分层（TB）；分组视图按组分别布局后横向排列成列（分组头在上，组间留白，
- * 确定性排序，不用随机/时间）。
+ * 布局：dagre 分层（TB）；分组视图用 xyflow subflow（父容器子节点）承载每个分组，
+ * 组内各自 dagre 布局后把组容器横向排列成列（确定性排序，不用随机/时间）。
  * 点节点 → locate(表 anchor)（双向定位的画布侧）。
  *
  * 空态分型：
@@ -33,9 +33,10 @@ import type { Severity } from "../../../src/dsl/types.ts";
 
 /** 布局常量（确定性）：与 styles.css 的 .table-card 宽度保持一致 */
 const NODE_W = 224;
-/** 分组头占位高度（分组头 + 与成员节点的间距） */
-const GROUP_HEADER_H = 44;
-/** 分组列之间的间距 */
+/** 分组 subflow 容器内边距与标题区高度（与 styles.css 的 .canvas-subflow padding 对齐） */
+const GROUP_PAD = 12;
+const GROUP_HEADER_H = 24;
+/** 分组列（subflow 容器）之间的间距 */
 const GROUP_GAP = 72;
 /** 表默认展示字段数上限，超出折叠 */
 const FIELD_COLLAPSE_LIMIT = 10;
@@ -176,26 +177,28 @@ function TableNode({ data }: NodeProps) {
   );
 }
 
-function GroupNode({ data }: NodeProps) {
+function SubflowNode({ data }: NodeProps) {
   const d = data as unknown as GroupNodeData;
   return (
-    <button
-      type="button"
-      className={`canvas-group${d.collapsed ? " canvas-group-collapsed" : ""}`}
-      title={d.collapsed ? "展开分组" : "折叠分组"}
-      onClick={(e) => {
-        e.stopPropagation();
-        d.onToggle(d.label);
-      }}
-    >
-      <span className="canvas-group-caret">{d.collapsed ? "▸" : "▾"}</span>
-      <span className="canvas-group-label">{d.label}</span>
-      <span className="canvas-group-count t-caption">{d.count}</span>
-    </button>
+    <div className={`canvas-subflow${d.collapsed ? " canvas-subflow-collapsed" : ""}`}>
+      <button
+        type="button"
+        className={`canvas-group${d.collapsed ? " canvas-group-collapsed" : ""}`}
+        title={d.collapsed ? "展开分组" : "折叠分组"}
+        onClick={(e) => {
+          e.stopPropagation();
+          d.onToggle(d.label);
+        }}
+      >
+        <span className="canvas-group-caret">{d.collapsed ? "▸" : "▾"}</span>
+        <span className="canvas-group-label">{d.label}</span>
+        <span className="canvas-group-count t-caption">{d.count}</span>
+      </button>
+    </div>
   );
 }
 
-const nodeTypes = { table: TableNode, group: GroupNode };
+const nodeTypes = { table: TableNode, subflow: SubflowNode };
 
 export function CanvasPane() {
   const model = useStore((s) => s.model);
@@ -307,18 +310,18 @@ export function CanvasPane() {
 
     const laid = layoutWithDagre(outNodes, outEdges);
 
-    // 分组头节点 + 布局：按组分别 dagre 布局，再横向排成列（组头在上、组间留白，避免重叠）
+    // 分组视图：xyflow subflow（父容器 + parentId 子节点）；组内各自 dagre，组容器横向排成列
     const countsByGroup = new Map<string, number>();
     for (const t of sorted) {
       const key = groupOfTable.get(t.name) ?? "";
       countsByGroup.set(key, (countsByGroup.get(key) ?? 0) + 1);
     }
-    const groupNodes: Node[] = [];
-    let placed: Node[] = laid;
+    const parentNodes: Node[] = [];
+    const childNodes: Node[] = [];
     if (layout.groupBy !== "none") {
-      placed = [];
       let cursorX = 0;
       for (const key of groups) {
+        const groupId = `group:${key}`;
         const members = laid.filter((n) => groupOfTable.get(String((n.data as TableNodeData).name)) === key);
         const memberIds = new Set(members.map((m) => m.id));
         const internalEdges = outEdges.filter((e) => memberIds.has(e.source) && memberIds.has(e.target));
@@ -329,36 +332,48 @@ export function CanvasPane() {
           ...n,
           position: { x: n.position.x - minX, y: n.position.y - minY },
         }));
-        const groupW = norm.length > 0
+        const contentW = norm.length > 0
           ? Math.max(...norm.map((n) => n.position.x + NODE_W))
           : 0;
-        // 组头按钮宽度按文字估算（等宽字 + caret + 计数 + padding），避免长组名探出列宽
-        const headerW = Math.max(160, key.length * 9 + 72);
+        const contentH = norm.length > 0
+          ? Math.max(...norm.map((n) => n.position.y + cardHeight(n.data as TableNodeData)))
+          : 0;
+        // 容器宽度 = max(标题按钮宽, 成员区宽 + 两侧 pad)；标题宽按等宽字 + caret + 计数 + padding 估算
+        const headerW = Math.max(140, key.length * 9 + 72);
+        const containerW = Math.max(headerW + GROUP_PAD * 2, contentW + GROUP_PAD * 2);
+        const containerH = GROUP_PAD * 2 + GROUP_HEADER_H + contentH;
         const data: GroupNodeData = {
           label: key,
           count: countsByGroup.get(key) ?? 0,
           collapsed: isCollapsed(key),
           onToggle: toggleGroup,
         };
-        groupNodes.push({
-          id: `group:${key}`,
-          type: "group",
+        // 父节点必须排在子节点之前（xyflow subflow 契约，否则会警告找不到 parent）
+        parentNodes.push({
+          id: groupId,
+          type: "subflow",
           position: { x: cursorX, y: 0 },
+          style: { width: containerW, height: containerH },
           data,
           draggable: false,
           selectable: false,
         });
         for (const n of norm) {
-          placed.push({
+          childNodes.push({
             ...n,
-            position: { x: cursorX + n.position.x, y: GROUP_HEADER_H + n.position.y },
+            parentId: groupId,
+            extent: "parent" as const,
+            // 子节点坐标相对父容器（xyflow subflow）；标题区下移、左右留 pad
+            position: { x: GROUP_PAD + n.position.x, y: GROUP_PAD + GROUP_HEADER_H + n.position.y },
           });
         }
-        cursorX += Math.max(groupW, headerW) + GROUP_GAP;
+        cursorX += containerW + GROUP_GAP;
       }
     }
 
-    return { nodes: [...groupNodes, ...placed], edges: outEdges };
+    return layout.groupBy === "none"
+      ? { nodes: laid, edges: outEdges }
+      : { nodes: [...parentNodes, ...childNodes], edges: outEdges };
   }, [
     model, anchors, findings, display, showFields, expanded, toggleExpand,
     layout, collapsedGroups, toggleGroup, activeTable,
