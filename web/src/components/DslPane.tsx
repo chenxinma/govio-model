@@ -122,6 +122,14 @@ export function DslPane() {
         { delay: 200 }
       ),
       EditorView.lineWrapping,
+      // A5 反向定位：光标所在行 → 画布高亮对应节点（纯函数在 shared/canvas.ts）
+      EditorView.updateListener.of((update) => {
+        if (!update.selectionSet && !update.docChanged) return;
+        const state = useStore.getState();
+        if (state.activePath === null) return;
+        const head = update.state.selection.main.head;
+        state.setCursor({ path: state.activePath, line: update.state.doc.lineAt(head).number });
+      }),
     ],
     [activePath]
   );

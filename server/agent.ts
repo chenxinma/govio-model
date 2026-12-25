@@ -21,12 +21,20 @@ import { REPO_ROOT } from "./project.ts";
 import type { Project } from "./project.ts";
 import type { WSChatHistoryItem } from "../shared/ws-protocol.ts";
 
+/**
+ * 建模技能目录（spec §10 的 `skills/govio-model/`，M6）：
+ * 只挂**本仓自带的这一份**（noSkills 仍开着 —— 不引用户全局技能），
+ * 技能清单由 pi 注入 system prompt，模型按 description 需要时才读 SKILL.md。
+ */
+const SKILL_DIR = join(REPO_ROOT, "skills", "govio-model");
+
 /** 治理约束注入（appendSystemPrompt）：draft 模型 + 三态纪律 + 工具用法 */
 const GOVIO_APPEND_SYSTEM_PROMPT = [
   "你是 govio-model 数据建模治理工作台里的建模 Agent。",
   "工程真源是 DBML + model.yaml；你的修改**只能**经 govio_upsert_table / govio_set_metadata / govio_remove_table 产出提案，由用户确认后进入 draft——绝不直接用 edit/write/bash 改模型文件。",
   "三态纪律：证据不足就省略该 metadata 键（规则会降 unknown 进人工清单），绝不编造取值；工具返回的 error/warn findings 是你修正参数的依据。",
   "metadata 键的权威是 §4 注册表：未知键会被拒绝，不要自造键名。",
+  "建模细节（DSL 书写、metadata 编码约定、diags/findings 修正循环、Scorecard 人判证据）见技能 govio-model。",
 ].join("\n");
 
 let session: AgentSession | null = null;
@@ -172,6 +180,7 @@ async function create(tools: ToolDefinition[], project: Project, gen: number, mo
     agentDir: getAgentDir(),
     noExtensions: true,
     noSkills: true,
+    additionalSkillPaths: [SKILL_DIR],
     noContextFiles: true,
     appendSystemPrompt: [GOVIO_APPEND_SYSTEM_PROMPT],
   });
@@ -183,8 +192,8 @@ async function create(tools: ToolDefinition[], project: Project, gen: number, mo
     resourceLoader,
     sessionManager,
     customTools: tools,
-    // 白名单：read（看工程文件）+ 三个 govio 工具；写盘类工具一律不给
-    tools: ["read", "govio_upsert_table", "govio_set_metadata", "govio_remove_table"],
+    // 白名单：read（看工程文件）+ govio 工具（含 M6 逆向，只读）；写盘类工具一律不给
+    tools: ["read", "govio_upsert_table", "govio_set_metadata", "govio_remove_table", "govio_reverse_source"],
   });
   if (gen === generation) session = s;
   if (modelSpec) {

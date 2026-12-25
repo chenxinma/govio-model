@@ -1,0 +1,13 @@
+{
+  "_comment": "RV-006 good 的提议区快照：已采纳（accepted）→ 不命中。",
+  "proposals": [
+    {
+      "id": "reverse:shop:ref:fk_orders_customer",
+      "kind": "ref",
+      "subject": "orders.customer_id → customers.id",
+      "evidence": "info_schema:fk:fk_orders_customer",
+      "confidence": 1,
+      "decision": "accepted"
+    }
+  ]
+}

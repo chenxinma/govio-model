@@ -1,0 +1,4 @@
+// RV-005 bad：source 指向的源表没在图谱/TDS 元数据里登记 → warn 命中
+Table ghost_source [source: "shop.sales.ghost", evidence: "info_schema:table", confidence: 1] {
+  id bigint [pk]
+}

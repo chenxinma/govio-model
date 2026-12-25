@@ -18,6 +18,7 @@ import { compareFindings } from "../dsl/types.ts";
 import type { CheckDef, Needs } from "./checks.ts";
 import type { ModelManifest } from "../project/manifest.ts";
 import type { NamingPack } from "./naming-pack.ts";
+import type { ReverseSnapshot } from "../reverse/pipeline.ts";
 
 /** 三态判定结果 */
 export type TriState = "consistent" | "conflict" | "unknown";
@@ -56,7 +57,12 @@ export interface RuleInput {
   /** 缺省 = 不可用；规则必须显式判 undefined 并降 unknown */
   materials?: Materials;
   tds?: TdsSnapshot;
-  graph?: { standards?: string[]; metrics?: string[]; terms?: string[] };
+  graph?: { standards?: string[]; metrics?: string[]; terms?: string[]; tables?: string[] };
+  /**
+   * 逆向快照（RV 组输入）：类型归一前后值 / 提议区 / 源表登记。
+   * 缺省 = 没做逆向（`needs: [reverse]` 的规则被引擎降 unknown，D28）。
+   */
+  reverse?: ReverseSnapshot;
 }
 
 /** 定位（可选）：缺省时用引擎按 scope 给的锚点 */

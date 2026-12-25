@@ -142,3 +142,47 @@ export function buildPositions(database: unknown, fallbackPath = "<unknown>"): P
     fallback: (path) => ({ path, line: 1, column: 1 }),
   };
 }
+
+/**
+ * 画布要的可序列化定位子集（与 `shared/ws-protocol.ts` 的 `WSAnchors` 同形）。
+ *
+ * 放在 src 里是刻意的：**画布、`check` 桥、`verify:a5` 脚本必须用同一个转换**，
+ * 否则「脚本断言通过、画布上跳错行」这类事故无法被发现。字段结构相同即可，不引入 shared 依赖。
+ */
+export interface AnchorPos {
+  path: string;
+  line: number;
+  column: number;
+  endLine?: number;
+}
+
+export interface AnchorSet {
+  tables: Record<string, AnchorPos>;
+  fields: Record<string, AnchorPos>;
+  refs: AnchorPos[];
+  /** 表名 → 块行范围（诊断钉节点 / DSL 行 → 节点反向定位） */
+  ranges: Record<string, { path: string; startLine: number; endLine: number }>;
+}
+
+export function toAnchorSet(positions: PositionIndex): AnchorSet {
+  const anchors: AnchorSet = { tables: {}, fields: {}, refs: [], ranges: {} };
+  for (const name of positions.tableNames()) {
+    const p = positions.table(name);
+    if (!p) continue;
+    anchors.tables[name] = {
+      path: p.path,
+      line: p.line,
+      column: p.column,
+      ...(p.endLine !== undefined ? { endLine: p.endLine } : {}),
+    };
+    anchors.ranges[name] = { path: p.path, startLine: p.line, endLine: p.endLine ?? p.line };
+    for (const [fname, fp] of positions.fields(name) ?? []) {
+      anchors.fields[`${name}.${fname}`] = { path: fp.path, line: fp.line, column: fp.column };
+    }
+  }
+  for (let i = 0; i < positions.refCount(); i++) {
+    const rp = positions.ref(i);
+    if (rp) anchors.refs.push({ path: rp.path, line: rp.line, column: rp.column });
+  }
+  return anchors;
+}

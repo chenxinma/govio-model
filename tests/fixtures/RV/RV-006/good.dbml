@@ -1,0 +1,5 @@
+// RV-006 good：提议区里的构件都已被采纳/拒绝（decision ≠ pending）→ 不命中
+Table proposal_target {
+  id bigint [pk]
+  customer_id bigint
+}

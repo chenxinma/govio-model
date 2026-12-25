@@ -4,7 +4,7 @@
  * 画布要的三样东西都从同一次 parse 出：model JSON（渲染源）、findings（钉节点）、
  * PositionIndex 旁路（表/字段/ref 的行列 + 块行范围，双向定位用）。
  */
-import { buildPositions } from "../src/dsl/positions.ts";
+import { buildPositions, toAnchorSet } from "../src/dsl/positions.ts";
 import { compareFindings } from "../src/dsl/types.ts";
 import { checkProject, summarize } from "../src/semantics/engine.ts";
 import type { WSAnchors, WSCheckResult } from "../shared/ws-protocol.ts";
@@ -17,26 +17,11 @@ export function runCheck(project: Project, drafts: Record<string, string>): WSCh
   // 这里与 checkProject 结果合并并沿用同一全局排序纪律（severity → code → path → line → column）
   const findings = [...project.manifestFindings, ...report.findings].sort(compareFindings);
 
-  const anchors: WSAnchors = { tables: {}, fields: {}, refs: [], ranges: {} };
+  // 位置子集由 src 的 toAnchorSet 统一产出（verify:a5 断言的就是这份转换）
+  const anchors: WSAnchors = report.parsed?.ok && report.parsed.database
+    ? toAnchorSet(buildPositions(report.parsed.database, report.parsed.entry))
+    : { tables: {}, fields: {}, refs: [], ranges: {} };
   const parsed = report.parsed;
-  if (parsed?.ok && parsed.database) {
-    const positions = buildPositions(parsed.database, parsed.entry);
-    for (const name of positions.tableNames()) {
-      const p = positions.table(name);
-      if (!p) continue;
-      anchors.tables[name] = {
-        path: p.path, line: p.line, column: p.column,
-        ...(p.endLine !== undefined ? { endLine: p.endLine } : {}),
-      };
-      anchors.ranges[name] = { path: p.path, startLine: p.line, endLine: p.endLine ?? p.line };
-      for (const [fname, fp] of positions.fields(name) ?? [])
-        anchors.fields[`${name}.${fname}`] = { path: fp.path, line: fp.line, column: fp.column };
-    }
-    for (let i = 0; i < positions.refCount(); i++) {
-      const rp = positions.ref(i);
-      if (rp) anchors.refs.push({ path: rp.path, line: rp.line, column: rp.column });
-    }
-  }
 
   return {
     ok: report.ok,

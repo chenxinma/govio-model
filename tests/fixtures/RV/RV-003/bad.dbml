@@ -1,0 +1,9 @@
+// RV-003 bad：confidence 0.41 < 阈值 0.6 的低置信关系却已进正式模型 → warn 命中
+Table customer {
+  id bigint [pk]
+}
+Table orders {
+  id bigint [pk]
+  customer_id bigint
+}
+Ref: customer.id < orders.customer_id [cardinality: "1:N", evidence: "graph:RELATES_TO", confidence: 0.41]

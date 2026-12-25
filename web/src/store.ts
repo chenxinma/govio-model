@@ -14,6 +14,7 @@ import { create } from "zustand";
 import type { Finding, Severity } from "../../src/dsl/types.ts";
 import type { ModelJson } from "../../src/dsl/parse.ts";
 import { applyDslOp } from "../../src/dsl/render.ts";
+import type { CanvasView } from "../../shared/canvas.ts";
 import type {
   DslCatalog,
   ProjectSummary,
@@ -126,6 +127,12 @@ interface AppState {
 
   connected: boolean;
   locate: LocateRequest | null;
+  /** DSL 编辑器光标（A5 反向定位：DSL 行 → 画布节点高亮） */
+  cursor: { path: string; line: number } | null;
+  /** 画布视图（概念 / 逻辑 / 物理 / 主题域；只读渲染，D26） */
+  canvasView: CanvasView;
+  /** 已折叠的分组（domain/layer 键 → true） */
+  collapsedGroups: Record<string, true>;
 
   /** 弹层/面板开关（TopBar / WelcomeScreen / CanvasPane 触发） */
   newProjectOpen: boolean;
@@ -169,6 +176,9 @@ interface AppState {
   setModelOptions: (options: WSModelOption[]) => void;
   setSelectedModel: (model: { provider: string; modelId: string } | null) => void;
   setConnected: (connected: boolean) => void;
+  setCursor: (cursor: { path: string; line: number } | null) => void;
+  setCanvasView: (view: CanvasView) => void;
+  toggleGroup: (key: string) => void;
 
   setProjectList: (projects: ProjectSummary[]) => void;
   enterWelcome: () => void;
@@ -204,6 +214,9 @@ function resetProjectState() {
     agentStatusMessage: undefined as string | undefined,
     locate: null as LocateRequest | null,
     chatSeed: null as ChatSeed | null,
+    cursor: null as { path: string; line: number } | null,
+    canvasView: "logical" as CanvasView,
+    collapsedGroups: {} as Record<string, true>,
   };
 }
 
@@ -242,6 +255,9 @@ export const useStore = create<AppState>()((set, get) => ({
 
   connected: false,
   locate: null,
+  cursor: null,
+  canvasView: "logical",
+  collapsedGroups: {},
 
   newProjectOpen: false,
   settingsOpen: false,
@@ -479,6 +495,16 @@ export const useStore = create<AppState>()((set, get) => ({
   setNewProjectOpen: (open) => set({ newProjectOpen: open, projectError: null }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setPasteOpen: (open) => set({ pasteOpen: open }),
+
+  setCursor: (cursor) => set({ cursor }),
+  setCanvasView: (view) => set({ canvasView: view }),
+  toggleGroup: (key) =>
+    set((s) => {
+      const next = { ...s.collapsedGroups };
+      if (next[key] !== undefined) delete next[key];
+      else next[key] = true;
+      return { collapsedGroups: next };
+    }),
 
   toggleFindingsFilter: (sev) =>
     set((s) => ({ findingsFilter: s.findingsFilter === sev ? null : sev })),

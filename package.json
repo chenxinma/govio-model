@@ -19,7 +19,7 @@
   "scripts": {
     "test": "node --test \"tests/**/*.test.mjs\" \"tests/**/*.test.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
-    "verify": "npm run verify:catalog && npm run verify:types && npm run verify:a6 && npm run verify:dsl && npm run verify:semantics && npm run verify:fixtures && npm run verify:project && npm run verify:determinism && npm run verify:docs && npm run verify:scorecard && npm run verify:studio && npm run verify:web",
+    "verify": "npm run verify:catalog && npm run verify:types && npm run verify:a6 && npm run verify:dsl && npm run verify:semantics && npm run verify:fixtures && npm run verify:project && npm run verify:determinism && npm run verify:docs && npm run verify:scorecard && npm run verify:a3 && npm run verify:a5 && npm run verify:studio && npm run verify:web",
     "verify:studio": "node scripts/smoke-studio.ts",
     "verify:docs": "node scripts/verify-docs.ts && node --test \"tests/docs/design-doc.test.ts\"",
     "verify:scorecard": "node scripts/verify-scorecard.ts && node --test \"tests/scorecard/scorecard.test.ts\"",
@@ -40,7 +40,9 @@
     "golden:update": "node scripts/golden-update.mjs",
     "probe:shapes": "node scripts/probe-shapes.mjs",
     "probe:m1": "node scripts/probe-m1.mjs",
-    "gen:checks": "node scripts/gen-checks.mjs"
+    "gen:checks": "node scripts/gen-checks.mjs",
+    "verify:a3": "node scripts/verify-a3.ts",
+    "verify:a5": "node scripts/verify-a5.ts"
   },
   "dependencies": {
     "@dbml/core": "13.1.1",

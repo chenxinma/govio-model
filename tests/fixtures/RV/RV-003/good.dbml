@@ -1,0 +1,9 @@
+// RV-003 good：置信度 0.91 高于阈值 0.6 → 不命中
+Table customer {
+  id bigint [pk]
+}
+Table orders {
+  id bigint [pk]
+  customer_id bigint
+}
+Ref: customer.id < orders.customer_id [cardinality: "1:N", evidence: "graph:RELATES_TO", confidence: 0.91]

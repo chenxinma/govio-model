@@ -631,3 +631,92 @@ scripts/verify-determinism.ts  # A1 判据的一半（已改为闭包感知，�
 | metadata 关联（`dq_rules` 等） | ✅ 保留登记与 schema 校验（`src/dsl/metadata.ts`） |
 | 质量覆盖统计模块 | ⏸ 待 M7 与 `tds-source.yaml` 标准结构一起实现（独立统计产物，不进检查链） |
 | 基线对账 | 登记 enabled 93 = 80 生效设计约束 + 11 DQ（另行统计）+ 2 放弃（N3-004、CV-009） |
+
+---
+
+## 19. M6 实测记录（2026-12-25，逆向 + 画布 + Agent 技能）
+
+### 19.1 出口判据达成情况
+
+| 判据 | 结果 | 证据（可执行） |
+|---|---|---|
+| **A3 绿**：`observe info` → 元数据 → import → 归一 → 画布出节点；FK 基数 unknown；evidence 可见 | ✅ | `verify:a3`（21 条断言，stub govio-cli 全程无数据库/无网络）：数据源登记 → 2 表 × 4 列元数据 → `importer.import` 出 DBML → 类型归一 8 条前后值 → 节点数 2 且锚点指向真实 `Table` 行 → ref `cardinality: "unknown"` + `evidence: "info_schema:fk:fk_orders_customer"` → 证据台账 3 条 |
+| **A5 绿**：点节点跳 DSL 行 + 诊断钉节点（只读，D26） | ✅ | `verify:a5`：6 张表的锚点行都是 `Table <名>` 行；表块内任意行 → 节点、块外行 → null；21 条真实 finding 全部钉到表（含 N3-003→customer、10 条 unknown 级）；**缺失型** CM-006（无 metadata 可借 token）靠 PositionIndex 仍钉到节点 |
+| 四视图：概念 / 逻辑 / 物理 / 主题域 | ✅（视图策略 + 分组折叠） | `web/src/components/CanvasPane.tsx`（视图切换、分组头节点、折叠）+ `shared/canvas.ts`（`viewLayout`/`groupOf`/`sortGroups`），策略与分组序由 `verify:a5` 断言 |
+| 分组折叠布局 | ✅ | 分组头节点 `group:<key>`（点它折叠/展开），折叠后成员节点与其边一起隐藏；分组序固定（domain 字典序 / layer `source→vault→mart`） |
+| **RV 6 条规则 + 夹具**（bad 命中、good 零误报、缺输入降 unknown） | ✅ | `src/semantics/rules/rv.ts`（RV-001..006）+ `tests/fixtures/RV/<码>/{bad,good}.dbml`（RV-005/006 另有 `reverse.json` 提供 Tier-2/3 快照）；`tests/semantics/fixtures.test.ts` 表驱动 runner 36 条全绿 + 两条降级契约测试 |
+| **`skills/govio-model/` 技能 + Agent 接入** | ✅ | `skills/govio-model/SKILL.md` + `references/{dsl-and-metadata,validation-loop}.md`；`server/agent.ts` 用 `additionalSkillPaths`（`noSkills: true` 仍关用户全局技能）；`tests/skills/skill.test.ts` 用 pi `DefaultResourceLoader` 实测**真的被加载** |
+| Studio 最小接线（逆向入口纳入 smoke） | ✅（Agent 工具侧） | `govio_reverse_source` 工具（`server/tools.ts`，只读、不写盘、进 Agent 白名单）+ `tests/reverse/tool.test.ts`；`verify:studio` 新增「逆向 draft → 画布」实测（节点 / 基数 / evidence / 双向定位 / **磁盘未被改动**） |
+| 门禁 | ✅ | `verify` 链新增 `verify:a3` / `verify:a5`；`npm run verify` exit 0；`npm test` **314 通过**（M5 基线 282 → +32） |
+
+### 19.2 实测契约事实（本轮新抓，**已钉进代码与夹具**）
+
+| # | 实测事实 | 影响 | 钉在哪 |
+|---|---|---|---|
+| **F10** | 源库报的**大写类型**（`VARCHAR(32)`）经 `importer.import` **已被折成小写** —— 所以「类型归一」在逆向链上**不会发生在模型层**（`normalizeTypes` 无改写可记），必须在**元数据层**记录前后值 | RV-004 的输入若只依赖模型层 pass 会永远是空的（假绿） | `src/reverse/pipeline.ts`（`rawType` → `type`）、`tests/reverse/reverse.test.ts`、`verify:a3` |
+| **F11** | schema 限定的表（`"sales"."orders"`）导入后，**`Ref` 落在 `public` 这个空 schema 条目里**（表在 `sales`） | 只读 `json.schemas[0].refs` 会拿到**空数组**（本轮踩过）；必须 `flatMap` 全部 schema | 引擎本来就是 flatMap；`tests/reverse/reverse.test.ts` 按 flatMap 断言 |
+| **F12** | ① 命名 ref 块 `Ref name { … cardinality: "unknown" }` 报 **`code 3063`**（"A Custom element can only appear in a Project or a Dep"）；② FK 带上 `CONSTRAINT "name"` 时导入器输出 `Ref "name":"a"."id" …`，`Ref:` 行正则与 metadata 注入都失配 | ref 级 metadata **只能**写在匿名 `Ref:` 行尾 `[…]`；逆向必须用**无名**表级 `FOREIGN KEY` | `injectRefEvidence` + `createTableSql` 注释、两条单测 |
+| **F13** | `export(db,'dbml')` 把**表级 metadata 搬到尾部 `Metadata Table "s"."t" { … }` 块**，但 re-parse 后 metadata 无损（ref 级仍在行内） | 逆向提议区文本可以直接用 `export` 做规范化产物（机器生成的文本，无 `//` 注释可丢，F8 的顾虑不成立） | `reverseSource()` 的 step 6 + `verify:a3` 的「类型已小写」断言 |
+| **F14** | govio-cli 实测输出形状：`observe info --datasource` → `["ds1","ds2"]`；`observe load` → `{success,name,rows,columns,column_info[]}`；`observe info --name X --rows N` → `{…, schema[], sample[]}`（`--rows` 控制样本行数，可当元数据载体）；**`query -c` 先打一行 `Result output: … rows: N columns: ["n"]` 再打 JSON**；`observe explore --dataframes a b` → `{foreign_keys[], column_similarities[]}`；**DataFrame 跨进程持久**（`load` 与 `info` 是两次独立进程调用，后者仍能读到） | 解析必须**按行**跳过通知行 —— 按字符找第一个 `[` 会被 `columns: ["n"]` 骗到；stub 也必须跨进程持久，否则 CI 里第二段调用直接失败 | `parseCliJson`、`tests/fixtures/reverse/govio-cli-stub.mjs`（落盘 store）、单测 |
+| **F15** | DuckDB 逆向**不能用** `duckdb_tables().sql`（丢 VARCHAR 长度）→ 走 `information_schema`（spec §6.1 已有，本轮实跑确认） | 类型长度丢失会让 CM-007 假命中 / 真违规漏报 | `columnsSql()` 只查 `information_schema.columns` |
+
+### 19.3 逆向流水线的口径（本版落地形态）
+
+- **凭据边界**：只在 govio-cli 侧（`GOVIO_CLI` / `GOVIO_CLI_STUB_SCRIPT` 两个环境变量决定通道），Node 进程不碰连接串。
+- **确定性**：表按名排序、行按 `ordinal_position`、证据与提议按 `kind+subject` / `id` 排序；提议 id 由数据派生（`reverse:<ds>:<kind>:<subject>`），**无 uuid、无时钟**；同输入两次结果字节一致（`verify:a3` 断言）。
+- **证据模型**：FK 来自 `information_schema` → `confidence: 1`（系统目录声明的事实）+ `cardinality: unknown`（D8：SQL 不表达基数）；表级 `source`/`evidence`/`confidence` 回填成 metadata，**提议区台账**同步给 Agent 与人看。
+- **提议区**：每个逆向构件都是 `pending` 提议（R9）；不进正式模型、不写盘（`verify:studio` 断言磁盘未变）。
+- **降级（D28）**：数据源未登记 `CFG-071`、CLI 或 DataFrame 失败 `CFG-072`（**不抛**，其余步骤照跑；主键缺失就空着，交给 N3-001）、schema 无列 `CFG-073`、导入失败 `CFG-074`。
+
+### 19.4 RV 组交付口径
+
+| 码 | 级别 | 判据 | 夹具 | 缺输入 |
+|---|---|---|---|---|
+| RV-001 基数未确认 | info | 逆向 ref（有 `evidence`）的 `cardinality` 缺失或 `unknown` | `RV/RV-001/{bad,good}` | 无 reverse → skip/unknown |
+| RV-002 证据只有名称相似 | info | `evidence` 的全部 token 都以 `name:` 开头 | `RV/RV-002` | 同上 |
+| RV-003 低置信被采纳 | warn | 表/ref 的 `confidence` < `params.min_confidence`（默认 0.6，可覆盖） | `RV/RV-003` | 同上 |
+| RV-004 类型被归一改写 | info | 逆向快照 `typeRewrites` 逐条 info（带最终文本行列） | `RV/RV-004` + 真实归一改写 | 同上 |
+| RV-005 源表未登记 | warn | `source` 不在图谱/TDS `tables` 里 | `RV/RV-005` + `reverse.json:{graph:{tables}}` | **缺图谱/TDS → unknown（可见 finding）**，有单测 |
+| RV-006 提议区未处理 | info | 提议 `decision` 缺省或 `pending` | `RV/RV-006` + `{bad,good}.reverse.json` | 同上 |
+
+> RV-007（实库漂移）**不做**（D21/D30 二期基线）。A4 夹具覆盖：36/93（M2 30 + M6 6），其余为未实现/不做，`verify:catalog` 只报告不阻塞。
+
+### 19.5 本次改动清单（新/改）
+
+```
+src/reverse/cli.ts                       # govio-cli 通道（可注入 runner、JSON 解析、失败不抛）
+src/reverse/pipeline.ts                  # observe info → information_schema → CREATE TABLE → import → 归一 → 证据/提议区
+src/semantics/rules/rv.ts                # RV 6 条
+src/semantics/rule.ts                    # RuleInput 增加 reverse 快照与 graph.tables（共享一次，既有 30 条不动）
+src/semantics/rules/index.ts             # 注册 RV（36 条）
+src/dsl/positions.ts                     # toAnchorSet：画布/check 桥/verify:a5 共用同一份锚点转换
+shared/canvas.ts                         # 四视图策略 + 节点↔DSL 行↔诊断 的双向定位纯函数
+server/tools.ts                          # govio_reverse_source（只读、不写盘）
+server/agent.ts                          # additionalSkillPaths 接入 skills/govio-model；工具白名单加逆向
+server/check-bridge.ts                   # 改用 toAnchorSet
+web/src/{store.ts,components/CanvasPane.tsx,components/DslPane.tsx,styles.css}  # 四视图/分组折叠/光标→节点高亮
+skills/govio-model/{SKILL.md,references/*.md}
+scripts/{verify-a3.ts,verify-a5.ts}      # 新增门禁
+scripts/smoke-studio.ts                  # +逆向 draft → 画布实测
+tests/reverse/{reverse,tool}.test.ts     # 16 + 4 条
+tests/fixtures/reverse/{govio-cli-stub.mjs,data/shop.json}   # stub CLI + 元数据夹具
+tests/fixtures/RV/<码>/{bad,good}.dbml（+ reverse.json）      # 12 份夹具
+tests/skills/skill.test.ts                # 技能文件 + pi 加载实测
+tests/semantics/fixtures.test.ts          # RV 组进表驱动 runner + 两条降级契约
+tests/semantics/engine.test.ts            # 36 条注册表口径 + 账目（RV 落 skip）
+package.json                              # verify 链加 verify:a3 / verify:a5
+```
+
+### 19.6 诚实未完成项 / 待裁决
+
+| # | 项 | 状态与归属 |
+|---|---|---|
+| H1 | **会话持久化 / bundle 导入导出 / 只读分享**（M6 次级项，D23 定点移植） | ❌ 未做。现状只有 `server/agent.ts` 的**按工程会话文件 + 历史回放**（chat 恢复），没有 bundle（整工程打包）与只读分享令牌。M6 优先级排序把它排在 A3/A5 之后，未牺牲出口判据 |
+| H2 | **矩阵视图**（业务过程 × 实体/表） | ⏸ 按 §7 裁剪线第 4 行延后：说明书第 2 节表格已可出；`verify:a5` 显式声明不阻塞 |
+| H3 | 画布 → DSL 写回 | ❌ 不做（D26） |
+| H4 | 逆向的 `observe explore` 值重叠证据进主链 | ⏸ 只做了 stub 接口与台账形状：名称相似候选需要先按表加载**数据**（成本高、且要碰真实数据），一期主链只回填 `information_schema` 的 FK/表证据；RV-002 判据本身已实现并有夹具 |
+| H5 | Studio 逆向的 **UI 按钮** | ⏸ 未做：入口是 Agent 工具（`govio_reverse_source`）+ ws `check` 预览（smoke 已断言）。原因：逆向需要「选数据源 + 选表」两段交互，一期先用 Agent 承载，避免为它加一个半成品 modal |
+| H6 | RV-005 的真数据输入 | ⏸ 走 stub graph 快照（D28）；M7 接 TDS 后自然生效 |
+| H7 | 复合外键配对 | ⚠️ `constraint_column_usage` 不保证与 `key_column_usage` 同序，复合 FK 可能配错列（代码里已留 `shortcut:` 注释）；单列 FK（绝大多数）无影响 |
+| H8 | `verify:web` 的环境前置 | ⚠️ 新建 worktree 里 `web/node_modules` 不存在 → 需先 `npm --prefix web install`（非代码问题，已在本轮补跑） |
+| H9 | 待 owner 裁决 | 无新增。**O15（CM-005 判据收窄）** 仍待追认，M6 未触动 |

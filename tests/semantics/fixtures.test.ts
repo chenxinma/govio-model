@@ -25,8 +25,9 @@ import { buildPositions } from "../../src/dsl/positions.ts";
 import { normalizeTypes } from "../../src/dsl/normalize-types.ts";
 import { parseModel } from "../../src/dsl/parse.ts";
 import { compareFindings } from "../../src/dsl/types.ts";
-import type { Finding } from "../../src/dsl/types.ts";
+import type { Finding, TypeRewrite } from "../../src/dsl/types.ts";
 import { loadDefaultChecks } from "../../src/semantics/checks.ts";
+import type { Needs } from "../../src/semantics/checks.ts";
 import { loadNamingPack } from "../../src/semantics/naming-pack.ts";
 import { runRules } from "../../src/semantics/rule.ts";
 import type { RuleInput } from "../../src/semantics/rule.ts";
@@ -38,7 +39,7 @@ const FIXTURES = "tests/fixtures";
 const DEFAULT_PACK = fileURLToPath(new URL("../../config/naming.default.yaml", import.meta.url));
 
 /** 已实现规则码组（A4：每组 ≥2 条违例、正确样本零误报；DQ/N3-004/CV-009 按 owner 裁决不做） */
-const M2_GROUPS = ["CM", "N3", "XS"] as const;
+const M2_GROUPS = ["CM", "N3", "XS", "RV"] as const;
 
 function manifestFor(entry: string): ModelManifest {
   return {
@@ -59,6 +60,25 @@ interface FixtureRun {
   parseOk: boolean;
   unimplemented: string[];
   errors: { code: string; message: string }[];
+  /** 类型归一改写（RV-004 的输入；夹具的逆向产物） */
+  rewrites: TypeRewrite[];
+}
+
+/** 夹具目录里可选的逆向/图谱快照（RV 组的 Tier-2/3 输入，D28） */
+interface ReverseFixture {
+  typeRewrites?: TypeRewrite[];
+  proposals?: { id: string; kind: string; subject: string; evidence?: string; confidence?: number; decision?: string }[];
+  sources?: { table: string; source: string; registered: boolean | null }[];
+  graph?: { tables?: string[]; standards?: string[] };
+}
+
+/** 读夹具的逆向快照：`<base>.reverse.json` 优先，其次同目录 `reverse.json`（bad/good 共用） */
+function reverseFixtureOf(dir: string, file: string): ReverseFixture | undefined {
+  const own = join(ROOT, dir, `${file.replace(/\.dbml$/, "")}.reverse.json`);
+  const shared = join(ROOT, dir, "reverse.json");
+  const at = existsSync(own) ? own : existsSync(shared) ? shared : undefined;
+  if (at === undefined) return undefined;
+  return JSON.parse(readFileSync(at, "utf8")) as ReverseFixture;
 }
 
 /** 跑一份夹具：与 checkProject 同一条链，只是工程清单在内存里 */
@@ -67,31 +87,48 @@ function runFixture(dir: string, file: string, packOverride?: string): FixtureRu
   const entry = `${dir}/${file}`.split(sep).join("/");
   const text = readFileSync(abs, "utf8");
   const parsed = parseModel([{ path: entry, text }], entry);
-  if (parsed.database && parsed.json) normalizeTypes(parsed.database, parsed.json);
+  const rewrites = parsed.database && parsed.json ? normalizeTypes(parsed.database, parsed.json).rewrites : [];
   const positions = buildPositions(parsed.database, entry);
   const packPath = packOverride ?? (existsSync(join(ROOT, dir, "pack.yaml")) ? join(ROOT, dir, "pack.yaml") : DEFAULT_PACK);
+  // RV 组需要逆向输入（needs: [dsl, reverse]）；其余组维持默认的「编辑时只跑 dsl」（D28）
+  const reverseFixture = dir.includes(`/RV/`) ? (reverseFixtureOf(dir, file) ?? {}) : undefined;
+  const available: Needs[] = reverseFixture
+    // 图谱与 TDS 走同一条标准结构中转（D33）：图谱快照可用即视为该通道可用
+    ? ["dsl", "reverse", ...(reverseFixture.graph ? (["graph", "tds"] as const) : [])]
+    : ["dsl"];
   const input: RuleInput = {
     manifest: manifestFor(entry),
     model: parsed.json ?? { schemas: [] },
     positions,
     namingPack: loadNamingPack(packPath),
+    ...(reverseFixture
+      ? {
+          reverse: {
+            typeRewrites: reverseFixture.typeRewrites ?? rewrites,
+            ...(reverseFixture.proposals ? { proposals: reverseFixture.proposals } : {}),
+            ...(reverseFixture.sources ? { sources: reverseFixture.sources } : {}),
+          },
+          ...(reverseFixture.graph ? { graph: reverseFixture.graph } : {}),
+        }
+      : {}),
   };
-  const report = runRules(buildRegistry(ALL_RULES), loadDefaultChecks().checks, input);
+  const report = runRules(buildRegistry(ALL_RULES), loadDefaultChecks().checks, input, { available });
   return {
     findings: [...parsed.findings, ...report.findings].sort(compareFindings),
     parseOk: parsed.ok,
     unimplemented: report.unimplemented,
     errors: report.errors,
+    rewrites,
   };
 }
 
 const hit = (r: FixtureRun, code: string) => r.findings.filter((f) => f.code === code);
 
 describe("夹具目录完整性（enabled 且已实现的规则逐条要有夹具）", () => {
-  it("30 条已实现规则都有 bad/good 两份夹具", () => {
+  it("36 条已实现规则都有 bad/good 两份夹具", () => {
     const { checks } = loadDefaultChecks();
     const codes = implementedCodes();
-    assert.deepEqual(codes.length, 30, `已实现规则应 30 条，实际 ${codes.length}`);
+    assert.deepEqual(codes.length, 36, `已实现规则应 36 条，实际 ${codes.length}`);
 
     const missing: string[] = [];
     for (const code of codes) {
@@ -104,7 +141,7 @@ describe("夹具目录完整性（enabled 且已实现的规则逐条要有夹�
     assert.deepEqual(missing, [], `缺夹具：${missing.join(", ")}`);
   });
 
-  it("CM/N3/XS 每组 ≥2 条规则，CV 仅 CV-004；DQ 组不做检查规则", () => {
+  it("CM/N3/XS/RV 每组 ≥2 条规则，CV 仅 CV-004；DQ 组不做检查规则", () => {
     const codes = implementedCodes();
     for (const g of M2_GROUPS) {
       const n = codes.filter((c) => c.startsWith(`${g}-`)).length;
@@ -115,6 +152,7 @@ describe("夹具目录完整性（enabled 且已实现的规则逐条要有夹�
     assert.equal(codes.filter((c) => c.startsWith("XS-")).length, 7);
     assert.equal(codes.filter((c) => c.startsWith("DQ-")).length, 0);
     assert.equal(codes.filter((c) => c.startsWith("CV-")).length, 1);
+    assert.equal(codes.filter((c) => c.startsWith("RV-")).length, 6, "RV 组一期 6 条（RV-007 延后二期）");
   });
 });
 
@@ -192,5 +230,44 @@ describe("夹具即回归网：确定性 + 定位", () => {
       [...new Set(ALL_RULES.map((r) => r.code))].filter((c) => !known.has(c)),
       []
     );
+  });
+});
+
+describe("RV 组降级契约（D28：缺输入降 unknown，不误报）", () => {
+  const runWith = (dir: string, file: string, available: Needs[], reverse?: ReverseFixture, graph?: { tables?: string[] }) => {
+    const entry = `${dir}/${file}`;
+    const parsed = parseModel([{ path: entry, text: readFileSync(join(ROOT, dir, file), "utf8") }], entry);
+    const rewrites = parsed.database && parsed.json ? normalizeTypes(parsed.database, parsed.json).rewrites : [];
+    const input: RuleInput = {
+      manifest: manifestFor(entry),
+      model: parsed.json ?? { schemas: [] },
+      positions: buildPositions(parsed.database, entry),
+      namingPack: loadNamingPack(DEFAULT_PACK),
+      ...(reverse ? { reverse: { typeRewrites: rewrites, ...reverse } } : {}),
+      ...(graph ? { graph } : {}),
+    };
+    return runRules(buildRegistry(ALL_RULES), loadDefaultChecks().checks, input, { available });
+  };
+
+  it("没有任何逆向输入时 RV 6 条全部跳过并记 unknown（零 finding）", () => {
+    const report = runWith("tests/fixtures/RV/RV-005", "bad.dbml", ["dsl"]);
+    const skipped = report.skipped.filter((s) => s.code.startsWith("RV-")).map((s) => s.code);
+    assert.deepEqual(skipped, ["RV-001", "RV-002", "RV-003", "RV-004", "RV-005", "RV-006"]);
+    for (const code of skipped) assert.equal(report.states[code], "unknown", `${code} 缺输入应记 unknown`);
+    assert.deepEqual(report.findings.filter((f) => f.code.startsWith("RV-")), [], "缺输入不得产出 RV finding");
+  });
+
+  it("RV-005 有逆向快照但图谱快照为空 → 单条降 unknown（可见，进人工确认清单）", () => {
+    const report = runWith(
+      "tests/fixtures/RV/RV-005",
+      "bad.dbml",
+      ["dsl", "reverse", "tds", "graph"],
+      {},
+      {}
+    );
+    const hits = report.findings.filter((f) => f.code === "RV-005");
+    assert.equal(hits.length, 1, "每条源表一条 unknown");
+    assert.equal(hits[0]!.severity, "unknown");
+    assert.equal(report.states["RV-005"], "unknown");
   });
 });

@@ -1,0 +1,6 @@
+// RV-004 bad：源库报的类型是大写（BIGINT / VARCHAR(32)）→ 归一 pass 改写并留前后值 → info 命中
+Table rv004_bad {
+  id BIGINT [pk]
+  code VARCHAR(32)
+  amount DECIMAL(18,2)
+}

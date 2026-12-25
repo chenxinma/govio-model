@@ -98,12 +98,13 @@ describe("规范包加载（CM-003/004/007/009 的判据来源）", () => {
 });
 
 describe("注册表与码表对齐（D24/D30）", () => {
-  it("已实现规则 = 30 条（CM 9 · N3 13 · XS 7 · CV 1；N3-004/CV-009/DQ 按 owner 裁决不做），且码号都在产品码表里", () => {
+  it("已实现规则 = 36 条（CM 9 · N3 13 · XS 7 · CV 1 · RV 6；N3-004/CV-009/DQ 按 owner 裁决不做），且码号都在产品码表里", () => {
     assert.deepEqual(implementedCodes(), [
       "CM-001", "CM-002", "CM-003", "CM-004", "CM-005", "CM-006", "CM-007", "CM-008", "CM-009",
       "CV-004",
       "N3-001", "N3-002", "N3-003", "N3-005", "N3-006", "N3-007",
       "N3-008", "N3-009", "N3-010", "N3-011", "N3-012", "N3-013", "N3-014",
+      "RV-001", "RV-002", "RV-003", "RV-004", "RV-005", "RV-006",
       "XS-001", "XS-004", "XS-005", "XS-006", "XS-007", "XS-008", "XS-009",
     ]);
     const { checks } = loadDefaultChecks();
@@ -118,13 +119,17 @@ describe("注册表与码表对齐（D24/D30）", () => {
     assert.throws(() => buildRegistry([...ALL_RULES, ALL_RULES[0]!]), /重复注册/);
   });
 
-  it("每条已实现规则在码表里都是 phase 1、enabled、且 needs=[dsl]（Tier-0）", () => {
+  it("每条已实现规则在码表里都是 phase 1 且 enabled；Tier-0 组只有 dsl，RV 组要 reverse", () => {
     const { checks } = loadDefaultChecks();
     for (const code of implementedCodes()) {
       const c = checks.find((x) => x.code === code)!;
       assert.equal(c.phase, 1, `${code} 应是 phase 1`);
       assert.equal(c.enabled, true, `${code} 应 enabled`);
-      assert.deepEqual(c.needs, ["dsl"], `${code} 应是 Tier-0，才能在编辑时防抖跑`);
+      if (code.startsWith("RV-")) {
+        assert.ok(c.needs.includes("reverse"), `${code} 需要逆向输入（needs 含 reverse）`);
+      } else {
+        assert.deepEqual(c.needs, ["dsl"], `${code} 应是 Tier-0，才能在编辑时防抖跑`);
+      }
     }
   });
 });
@@ -155,11 +160,16 @@ describe("样例工程：三主题域（M1 演示语料，含故意植入的 N3 
     assert.ok(cm5.some((f) => /term_id/.test(f.message) && /消歧/.test(f.message)));
   });
 
-  it("30 条已实现规则全部执行（既没被 skip 也没落在 unimplemented）", () => {
+  it("已实现规则全部有判定状态（Tier-0 真跑；RV 组因无逆向输入被 skip 并记 unknown）", () => {
     for (const code of implementedCodes()) {
       assert.ok(!r.rules.unimplemented.includes(code), `${code} 不该在 unimplemented 里`);
       assert.ok(code in r.rules.states, `${code} 应有判定状态`);
-      assert.ok(!r.rules.skipped.some((s) => s.code === code), `${code} 只需 dsl，不该被 skip`);
+      if (code.startsWith("RV-")) {
+        assert.ok(r.rules.skipped.some((s) => s.code === code), `${code} 无逆向输入应被 skip`);
+        assert.equal(r.rules.states[code], "unknown", `${code} 缺输入应记 unknown`);
+      } else {
+        assert.ok(!r.rules.skipped.some((s) => s.code === code), `${code} 只需 dsl，不该被 skip`);
+      }
     }
   });
 
@@ -170,10 +180,13 @@ describe("样例工程：三主题域（M1 演示语料，含故意植入的 N3 
     // 账要平：enabled = 已实现 + SC 后置五条 + 缺输入被 skip + 尚未实现（不重不漏）
     const enabled = r.checks.filter((c) => c.enabled).length;
     assert.equal(enabled, 93);
+    // RV 组已实现但缺逆向输入 → 落在 skipped 里，账上按「真跑过的已实现」计，避免重复计
+    const skippedCodes = new Set(r.rules.skipped.map((s) => s.code));
+    const implementedRan = implementedCodes().filter((c) => !skippedCodes.has(c)).length;
     assert.equal(
-      implementedCodes().length + SC_POST_CODES.length + r.rules.skipped.length + r.rules.unimplemented.length,
+      implementedRan + SC_POST_CODES.length + r.rules.skipped.length + r.rules.unimplemented.length,
       enabled,
-      `已实现 ${implementedCodes().length} + SC ${SC_POST_CODES.length} + skip ${r.rules.skipped.length} + 未实现 ${r.rules.unimplemented.length} 应等于 enabled ${enabled}`
+      `真跑 ${implementedRan} + SC ${SC_POST_CODES.length} + skip ${r.rules.skipped.length} + 未实现 ${r.rules.unimplemented.length} 应等于 enabled ${enabled}`
     );
     assert.deepEqual(r.rules.unimplemented.filter((c) => implementedCodes().includes(c)), [], "已实现的规则不该在 unimplemented 里");
     // needs 超出 [dsl] 的规则应进 skipped 而不是 unimplemented

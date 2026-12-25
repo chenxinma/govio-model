@@ -1,0 +1,33 @@
+{
+  "_comment": "M6 逆向夹具：模拟 govio-cli 从 shop 数据源（MySQL 风格，全大写列名）返回的 information_schema 元数据。类型故意大写（VARCHAR / DECIMAL）以触发类型归一 pass（RV-004）。",
+  "datasources": ["shop", "finpt"],
+  "dataframes": {
+    "gvm_rev_columns": [
+      { "TABLE_SCHEMA": "sales", "TABLE_NAME": "customers", "COLUMN_NAME": "id", "DATA_TYPE": "BIGINT", "CHARACTER_MAXIMUM_LENGTH": null, "NUMERIC_PRECISION": "19", "NUMERIC_SCALE": "0", "IS_NULLABLE": "NO", "COLUMN_DEFAULT": null, "ORDINAL_POSITION": "1" },
+      { "TABLE_SCHEMA": "sales", "TABLE_NAME": "customers", "COLUMN_NAME": "code", "DATA_TYPE": "VARCHAR", "CHARACTER_MAXIMUM_LENGTH": "32", "NUMERIC_PRECISION": null, "NUMERIC_SCALE": null, "IS_NULLABLE": "NO", "COLUMN_DEFAULT": null, "ORDINAL_POSITION": "2" },
+      { "TABLE_SCHEMA": "sales", "TABLE_NAME": "customers", "COLUMN_NAME": "name", "DATA_TYPE": "VARCHAR", "CHARACTER_MAXIMUM_LENGTH": "200", "NUMERIC_PRECISION": null, "NUMERIC_SCALE": null, "IS_NULLABLE": "NO", "COLUMN_DEFAULT": null, "ORDINAL_POSITION": "3" },
+      { "TABLE_SCHEMA": "sales", "TABLE_NAME": "customers", "COLUMN_NAME": "region_code", "DATA_TYPE": "VARCHAR", "CHARACTER_MAXIMUM_LENGTH": "10", "NUMERIC_PRECISION": null, "NUMERIC_SCALE": null, "IS_NULLABLE": "YES", "COLUMN_DEFAULT": null, "ORDINAL_POSITION": "4" },
+      { "TABLE_SCHEMA": "sales", "TABLE_NAME": "orders", "COLUMN_NAME": "id", "DATA_TYPE": "BIGINT", "CHARACTER_MAXIMUM_LENGTH": null, "NUMERIC_PRECISION": "19", "NUMERIC_SCALE": "0", "IS_NULLABLE": "NO", "COLUMN_DEFAULT": null, "ORDINAL_POSITION": "1" },
+      { "TABLE_SCHEMA": "sales", "TABLE_NAME": "orders", "COLUMN_NAME": "customer_id", "DATA_TYPE": "BIGINT", "CHARACTER_MAXIMUM_LENGTH": null, "NUMERIC_PRECISION": "19", "NUMERIC_SCALE": "0", "IS_NULLABLE": "NO", "COLUMN_DEFAULT": null, "ORDINAL_POSITION": "2" },
+      { "TABLE_SCHEMA": "sales", "TABLE_NAME": "orders", "COLUMN_NAME": "amount", "DATA_TYPE": "DECIMAL", "CHARACTER_MAXIMUM_LENGTH": null, "NUMERIC_PRECISION": "18", "NUMERIC_SCALE": "2", "IS_NULLABLE": "YES", "COLUMN_DEFAULT": null, "ORDINAL_POSITION": "3" },
+      { "TABLE_SCHEMA": "sales", "TABLE_NAME": "orders", "COLUMN_NAME": "status", "DATA_TYPE": "VARCHAR", "CHARACTER_MAXIMUM_LENGTH": "20", "NUMERIC_PRECISION": null, "NUMERIC_SCALE": null, "IS_NULLABLE": "NO", "COLUMN_DEFAULT": null, "ORDINAL_POSITION": "4" }
+    ],
+    "gvm_rev_pk": [
+      { "CONSTRAINT_NAME": "PRIMARY", "TABLE_SCHEMA": "sales", "TABLE_NAME": "customers", "COLUMN_NAME": "id", "ORDINAL_POSITION": "1" },
+      { "CONSTRAINT_NAME": "PRIMARY", "TABLE_SCHEMA": "sales", "TABLE_NAME": "orders", "COLUMN_NAME": "id", "ORDINAL_POSITION": "1" }
+    ],
+    "gvm_rev_fk": [
+      { "CONSTRAINT_NAME": "fk_orders_customer", "TABLE_SCHEMA": "sales", "TABLE_NAME": "orders", "COLUMN_NAME": "customer_id", "REF_SCHEMA": "sales", "REF_TABLE": "customers", "REF_COLUMN": "id", "ORDINAL_POSITION": "1" }
+    ]
+  },
+  "explore": {
+    "foreign_keys": [],
+    "column_similarities": [
+      { "table1": "customers", "column1": "region_code", "table2": "orders", "column2": "status", "similarity": 0.41 }
+    ]
+  },
+  "graph": [
+    { "n": { "_LABEL": "PhysicalTable", "id": "PT1", "full_table_name": "shop.sales.customers", "schema": "sales", "table_name": "customers" } },
+    { "n": { "_LABEL": "PhysicalTable", "id": "PT2", "full_table_name": "shop.sales.orders", "schema": "sales", "table_name": "orders" } }
+  ]
+}
