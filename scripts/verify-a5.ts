@@ -5,7 +5,7 @@
  *   1. 点节点 → 跳 DSL 行：`anchorOfTable()`，锚点行必须真的以 `Table <名>` 开头
  *   2. DSL 行 → 节点：`tableAtLine()`，表块内任意行命中该表、块外行命中 null
  *   3. 诊断 → 节点：`tableOfFinding()`，真实 findings（含 **缺失型** CM-006 与 unknown 类）都要能钉到表
- *   4. 四视图：`viewLayout()` / `groupOf()` / `sortGroups()` 的策略与分组序
+ *   4. 三视图：`viewLayout()` / `groupOf()` / `sortGroups()` 的策略与分组序
  *
  * 模型用仓库里真实的两份语料：`models/sample`（三主题域）与临时工程（缺失型 finding）。
  * 矩阵视图按 roadmap §7 第 4 行**延后**（说明书第 2 节表格已可出），脚本里显式声明不阻塞。
@@ -110,16 +110,14 @@ try {
   rmSync(dir, { recursive: true, force: true });
 }
 
-// ---- 4) 四视图（概念 / 逻辑 / 物理 / 主题域）----
-ok(CANVAS_VIEWS.map((v) => v.view).join(",") === "concept,logical,physical,domain", "四视图齐全");
+// ---- 4) 三视图（概念 / 逻辑 / 物理；主题域视图已去除）----
+ok(CANVAS_VIEWS.map((v) => v.view).join(",") === "concept,logical,physical", "三视图齐全（主题域视图已去除）");
 const concept = viewLayout("concept");
 const logical = viewLayout("logical");
 const physical = viewLayout("physical");
-const domain = viewLayout("domain");
 ok(!concept.showFields && concept.tableLabel === "desc", "概念视图：只看实体（definition 作标题，不展字段）");
 ok(logical.showFields && !logical.showTypes && logical.groupBy === "domain", "逻辑视图：字段按主题域分组、不显类型");
 ok(physical.showTypes && physical.groupBy === "layer", "物理视图：显类型、按分层分组");
-ok(domain.groupBy === "domain" && !domain.showFields, "主题域视图：按 domain 分组折叠");
 
 const sampleTables = parsed.json?.schemas?.flatMap((s) => s.tables ?? []) ?? [];
 const domains = sortGroups(sampleTables.map((t) => groupOf(t.metadata, "domain")), "domain");

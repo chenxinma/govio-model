@@ -704,7 +704,7 @@ tests/fixtures/PH/PH-00x/      # 8 对夹具（部分带 fixture.json：目标�
 |---|---|---|
 | **A3 绿**：`observe info` → 元数据 → import → 归一 → 画布出节点；FK 基数 unknown；evidence 可见 | ✅ | `verify:a3`（21 条断言，stub govio-cli 全程无数据库/无网络）：数据源登记 → 2 表 × 4 列元数据 → `importer.import` 出 DBML → 类型归一 8 条前后值 → 节点数 2 且锚点指向真实 `Table` 行 → ref `cardinality: "unknown"` + `evidence: "info_schema:fk:fk_orders_customer"` → 证据台账 3 条 |
 | **A5 绿**：点节点跳 DSL 行 + 诊断钉节点（只读，D26） | ✅ | `verify:a5`：6 张表的锚点行都是 `Table <名>` 行；表块内任意行 → 节点、块外行 → null；21 条真实 finding 全部钉到表（含 N3-003→customer、10 条 unknown 级）；**缺失型** CM-006（无 metadata 可借 token）靠 PositionIndex 仍钉到节点 |
-| 四视图：概念 / 逻辑 / 物理 / 主题域 | ✅（视图策略 + 分组折叠） | `web/src/components/CanvasPane.tsx`（视图切换、分组头节点、折叠）+ `shared/canvas.ts`（`viewLayout`/`groupOf`/`sortGroups`），策略与分组序由 `verify:a5` 断言 |
+| 四视图：概念 / 逻辑 / 物理 / 主题域 | ✅（视图策略 + 分组折叠；**2026-12-25 owner 裁决去除「主题域」视图 → 三视图：概念/逻辑/物理**） | `web/src/components/CanvasPane.tsx`（视图切换、分组 subflow 容器、折叠）+ `shared/canvas.ts`（`viewLayout`/`groupOf`/`sortGroups`），策略与分组序由 `verify:a5` 断言 |
 | 分组折叠布局 | ✅ | 分组头节点 `group:<key>`（点它折叠/展开），折叠后成员节点与其边一起隐藏；分组序固定（domain 字典序 / layer `source→vault→mart`） |
 | **RV 6 条规则 + 夹具**（bad 命中、good 零误报、缺输入降 unknown） | ✅ | `src/semantics/rules/rv.ts`（RV-001..006）+ `tests/fixtures/RV/<码>/{bad,good}.dbml`（RV-005/006 另有 `reverse.json` 提供 Tier-2/3 快照）；`tests/semantics/fixtures.test.ts` 表驱动 runner 36 条全绿 + 两条降级契约测试 |
 | **`skills/govio-model/` 技能 + Agent 接入** | ✅ | `skills/govio-model/SKILL.md` + `references/{dsl-and-metadata,validation-loop}.md`；`server/agent.ts` 用 `additionalSkillPaths`（`noSkills: true` 仍关用户全局技能）；`tests/skills/skill.test.ts` 用 pi `DefaultResourceLoader` 实测**真的被加载** |
@@ -752,11 +752,11 @@ src/semantics/rules/rv.ts                # RV 6 条
 src/semantics/rule.ts                    # RuleInput 增加 reverse 快照与 graph.tables（共享一次，既有 30 条不动）
 src/semantics/rules/index.ts             # 注册 RV（36 条）
 src/dsl/positions.ts                     # toAnchorSet：画布/check 桥/verify:a5 共用同一份锚点转换
-shared/canvas.ts                         # 四视图策略 + 节点↔DSL 行↔诊断 的双向定位纯函数
+shared/canvas.ts                         # 三视图策略 + 节点↔DSL 行↔诊断 的双向定位纯函数
 server/tools.ts                          # govio_reverse_source（只读、不写盘）
 server/agent.ts                          # additionalSkillPaths 接入 skills/govio-model；工具白名单加逆向
 server/check-bridge.ts                   # 改用 toAnchorSet
-web/src/{store.ts,components/CanvasPane.tsx,components/DslPane.tsx,styles.css}  # 四视图/分组折叠/光标→节点高亮
+web/src/{store.ts,components/CanvasPane.tsx,components/DslPane.tsx,styles.css}  # 三视图/分组折叠/光标→节点高亮
 skills/govio-model/{SKILL.md,references/*.md}
 scripts/{verify-a3.ts,verify-a5.ts}      # 新增门禁
 scripts/smoke-studio.ts                  # +逆向 draft → 画布实测

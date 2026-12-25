@@ -1,5 +1,5 @@
 /**
- * 画布纯逻辑（A5 + 四视图）—— **双端单一来源**：web 组件与 `verify:a5` 脚本共用同一份函数，
+ * 画布纯逻辑（A5 + 三视图）—— **双端单一来源**：web 组件与 `verify:a5` 脚本共用同一份函数，
  * 这样「脚本里断言的定位」就是「画布上跑的定位」，不是两套实现。
  *
  * 三个方向：
@@ -7,12 +7,12 @@
  *   · DSL 行 → 节点：`tableAtLine`（光标落进哪个 Table 块 → 高亮哪个节点）
  *   · 诊断 → 节点：也是 `tableAtLine`（finding.line 落进哪个块就钉哪张表）
  *
- * 四视图（spec §8.1）只改变**看什么**（字段/类型/分组），不改变数据：画布一期只读（D26）。
+ * 三视图（概念/逻辑/物理）只改变**看什么**（字段/类型/分组），不改变数据：画布一期只读（D26）。
  */
 import type { WSAnchorPos, WSAnchors } from "./ws-protocol.ts";
 
-/** 四视图（spec §2.1 第 8 项；concept/logical/physical/domain） */
-export type CanvasView = "concept" | "logical" | "physical" | "domain";
+/** 三视图（concept/logical/physical；主题域视图已去除） */
+export type CanvasView = "concept" | "logical" | "physical";
 
 export interface CanvasViewDef {
   view: CanvasView;
@@ -24,7 +24,6 @@ export const CANVAS_VIEWS: readonly CanvasViewDef[] = [
   { view: "concept", label: "概念", title: "概念视图：只看实体与关系（不展开字段）" },
   { view: "logical", label: "逻辑", title: "逻辑视图：实体 + 字段（不含类型参数），按主题域分组" },
   { view: "physical", label: "物理", title: "物理视图：字段 + 类型，按分层（source/vault/mart）分组" },
-  { view: "domain", label: "主题域", title: "主题域视图：按 domain 分组折叠，看主题域边界" },
 ];
 
 /** 视图 → 展示策略（纯数据，不做 IO） */
@@ -47,8 +46,6 @@ export function viewLayout(view: CanvasView): ViewLayout {
       return { showFields: true, showTypes: false, tableLabel: "name", groupBy: "domain" };
     case "physical":
       return { showFields: true, showTypes: true, tableLabel: "name", groupBy: "layer" };
-    case "domain":
-      return { showFields: false, showTypes: false, tableLabel: "name", groupBy: "domain" };
   }
 }
 

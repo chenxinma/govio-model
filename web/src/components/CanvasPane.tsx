@@ -286,7 +286,7 @@ export function CanvasPane() {
           path: anchor?.path ?? "",
           line: anchor?.line ?? 0,
           column: anchor?.column ?? 0,
-          // 视图策略（四视图）单点决定：字段/类型/标题口径
+          // 视图策略（三视图）单点决定：字段/类型/标题口径
           display,
           showFields: layout.showFields && showFields,
           showTypes: layout.showTypes,

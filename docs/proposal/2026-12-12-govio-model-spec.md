@@ -113,7 +113,7 @@
 5. **三档规则集校验 + 治理/术语/覆盖/质量声明校验**：N3-/ST-/DV-/XS-/CM-/RV- **+ GV-/GL-/CV-/DQ-**，三态输出，findings 带 code/severity/path + DSL 行列
 6. **Scorecard 与门槛（D17 修订）**：Hoberman 十类中**可自动的 7 类**自动打分；Abstraction/Readability/Definitions 三类由 Agent 出**草案评分 + 证据**、人裁决；**一期分数只作参考不阻塞**（SC-001/002 停用、SC-003 降为 info 并进人工确认清单），定稿唯一门槛是 **error 级 findings = 0**
 7. **范式 lowering**：**只做 3NF**（语义构件 → 物理表/列/约束）；~~Star~~ 与 ~~Vault 脚手架模板（Hub/Link/Sat 默认系统列、命名前缀）~~ **整档延后二期（D27/D29）**
-8. **画布**：概念/逻辑/物理/主题域四视图，分层 + 分组折叠布局，**DSL → 画布只读渲染 + 双向定位**（`metadata.token`：点节点跳 DSL 行、诊断钉到节点）；~~编辑写回 DSL~~ **延后（D26）**
+8. **画布**：概念/逻辑/物理三视图（主题域视图 2026-12-25 去除），分层 + 分组折叠布局，**DSL → 画布只读渲染 + 双向定位**（`metadata.token`：点节点跳 DSL 行、诊断钉到节点）；~~编辑写回 DSL~~ **延后（D26）**
 9. **方言产出**：postgres / mysql / oracle（DBML 原生）+ **duckdb / trino（均 emit-from-model，共用降级 emitter 骨架，D25）**；trino 一期不出 `WITH`（D32）
 10. **设计说明书**（12 节，见 §8）+ **治理证据包骨架**（Scorecard 打分表、评审纪要位、变更记录、DCMM「制度+执行+结果」目录结构）
 11. **PR 即评审载体**：findings 导出 `path:line:code:message` 行内评论格式；ChangeSet 由 DSL diff 生成（数据结构 + diff 展示，不做多人流程）
@@ -411,7 +411,7 @@ observe info（选数据源与表）
 | `ddl/` | postgres/mysql/oracle（DBML 原生）+ **duckdb / trino 均 emit-from-model（共用降级 emitter 骨架，D25）** + duckdb 内存自检（**进 CI，D34**）；trino 一期不出 `WITH`（D32） | 必做 |
 | `governance/` | 治理属性继承与校验、CDE/分级/保留期、**证据包生成**（制度/执行/结果三件套目录） | 必做 |
 | `docs/` | 说明书 12 节渲染（Markdown + 自包含 HTML + Mermaid）、findings → PR 行内评论导出 | 必做 |
-| `canvas/` | 节点类型集、分层+分组布局、**只读渲染 + 双向定位（D26，不做写回）**、四视图（含**覆盖矩阵**视图） | 必做 |
+| `canvas/` | 节点类型集、分层+分组布局、**只读渲染 + 双向定位（D26，不做写回）**、三视图（主题域视图已去除） | 必做 |
 | `contracts/` | ODCS v3.2 导出、Apache Ossie 语义模型导出 | **延后** |
 | `tds/` | **TDS 集成（只读）**：**标准结构（5 类实体：standard/term/rule/check_result/ticket）+ `tds-source.yaml` SQL 取数配置中转（D33）** + 结构自检 + 经 govio-cli 只读拉取 + **CSV adapter（R18 降级，喂同一标准结构）** + 规则草案导出器（文件）+ 覆盖缺口与 drift 比对器 | **一期做**（D20）；写侧自动化待 TDS 提供接口后再评 |
 | ~~`dq/`~~ | ~~DQ 规则执行与基线（跑数）~~ | **不做**（D18：TDS 已有规则编制与任务执行） |
