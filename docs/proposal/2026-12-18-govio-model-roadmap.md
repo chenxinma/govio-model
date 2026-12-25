@@ -370,7 +370,7 @@ entities:
 | **O12** | 配置文件格式最终选 **YAML**（与 `model.yaml`/`scorecard.yaml`/`tds-source.yaml` 一致，人可读写、支持注释）；是否接受？ | ✅ **已落地**：`checks.default.yaml` / `model.yaml` 均为 YAML（解析用 `yaml` 包）；改 TOML/JSON 只影响解析器一行 |
 | **O13** | **源 DSL 文本的 canonical 化怎么做（F8）**？prettier 无 DBML 解析器；`export(db,'dbml')` 实测会**丢掉全部 `//` 注释**、给标识符加引号、并把治理 metadata 挑到尾部 `Metadata Table` 块 → **不能用作规范化器**（会毁掉真源可读性与 git diff，违 D3） | 建议：**一期不做源文本 formatter**。A1 的「字节一致」指**导出物**（说明书/DDL），已由 `verify:determinism` 保证；源文本靠书写规范 + Agent 技能约束（M6）。若确需 formatter，得自写一个**保留注释的行向格式化器**（约 1–2 天，M6 可选项） |
 | **O14** | **项目级键放哪（F5）**：DBML 的 `Project` 块拒绝自定义属性（code 3006），也无文件级属性语法 → `paradigm` / `lifecycle_state` / 工程级 `owner`·`steward`·`custodian`·`system_of_record` 已定在 **`model.yaml`**（样例已这么写）。是否认可？ | 按 `model.yaml` 排。代价：项目级属性不在 .dbml 里；但 `model.yaml` 同样是文本，仍可 diff/PR/评审，不影响 D3（模型文本为真源） |
-| **O15** | **CM-005（同名不同义）判据收窄**：清单原文是「不同 domain 下同名表/列但 `definition`/`term_id` 不同」→ error。实测发现按字面实现会把**已经正确消歧的模型**也判错：`customer.code`（term_id=T_CUST_CODE）与 `product_category.code`（term_id=T_CAT_CODE）含义确实不同，但**两侧各自挂了 term_id，术语挂接率不会失真** —— 这种情形报 error，会让任何真实模型的 `name`/`code`/`id` 列全部报错，规则会被客户第一时间关掉。已改为：① 必须**跨 domain**（清单前提，旧实现漏了）；② 两侧都有且各不相同的 term_id → **降 info**；③ 定义不同且**至少一侧无 term_id 可消歧** → 仍为 error | 按已收窄版排（有回归测试钉住）。**这是对已裁决清单判据的收窄，需 owner 追认**；若坚持原文，则三主题域样例必须把 `code`/`name` 改名成 `customer_code`/`category_name` 才能过门槛 |
+| **O15** | **CM-005（同名不同义）判据收窄**：清单原文是「不同 domain 下同名表/列但 `definition`/`term_id` 不同」→ error。实测发现按字面实现会把**已经正确消歧的模型**也判错：`customer.code`（term_id=T_CUST_CODE）与 `product_category.code`（term_id=T_CAT_CODE）含义确实不同，但**两侧各自挂了 term_id，术语挂接率不会失真** —— 这种情形报 error，会让任何真实模型的 `name`/`code`/`id` 列全部报错，规则会被客户第一时间关掉。已改为：① 必须**跨 domain**；② 两侧都有且各不相同的 term_id → **降 info**；③ 定义不同且**至少一侧无 term_id 可消歧** → 仍为 error | ✅ **owner 2026-12-25 追认收窄版**；**表级也按同三条对齐**（跨 domain + 双 term_id 降 info + 否则 error，测试钉住） |
 
 ---
 
@@ -532,7 +532,7 @@ scripts/verify-determinism.ts  # A1 判据的一半（已改为闭包感知，�
 |---|---|---|---|
 | **F9** | `field.type.type_name` **自带参数**（`varchar(32)`），三个匹配器直接拿它比白名单 | **两头都错**：`allowed:[varchar]` 永远匹不上 `varchar(32)` → 每一列误报 CM-007；`decimal(18,20)`（scale>precision）反而匹不上 `decimal` → **漏报真违规 CM-008** | `baseType()` / `argsOf()` 统一剔参数；两条「F9 回归」测试钉住（误报侧 + 漏报侧各一条） |
 | — | `violations()` 把「非 conflict」一律归 unknown | 一条 info 级提示会把整条规则状态拖成 unknown，污染 Scorecard 与人工确认清单 | 改为 conflict > unknown > **consistent** 三级合并 |
-| — | CM-005 漏了清单的「**不同 domain**」前提，且把已用 term_id 消歧的也判 error | 任何真实模型的 `name`/`code`/`id` 列全部报 error → 规则会被客户第一时间关掉 | 加 domain 前提；已消歧降 info（**判据收窄，记为 O15 待追认**） |
+| — | CM-005 漏了清单的「**不同 domain**」前提，且把已用 term_id 消歧的也判 error | 任何真实模型的 `name`/`code`/`id` 列全部报 error → 规则会被客户第一时间关掉 | 加 domain 前提；已消歧降 info（**判据收窄，O15 已于 2026-12-25 追认；表级同步对齐**） |
 | — | 默认规范包 `table_plural: singular` 与保留字规则**直接冲突** | `order` 是保留字（CM-001 要求改成 `orders`），单数规则又报 `orders` → 无论怎么写都错 | 默认改 `none`，并在 YAML 注释里写明冲突原因 |
 | — | 默认规范包内置「纯辅音 = 拼音缩写」正则 | 把 `qty` 判成拼音缩写 —— **spec §5 明令禁止启发式猜测** | 默认 `patterns: []`（机制保留，企业自己配），黑名单只靠 exact 清单 |
 | — | `manifest` 的 `version: 1.10` 被 YAML 当数字 → 报「缺 version」 | 用户明明写了 version 却被告知缺失，完全无法自查 | 严格判定保留（`1.10`→`1.1` 是真陷阱），但错误消息改为**说明要加引号并指出 YAML 把它当成了 1.1** |
@@ -781,4 +781,4 @@ package.json                              # verify 链加 verify:a3 / verify:a5
 | H6 | RV-005 的真数据输入 | ⏸ 走 stub graph 快照（D28）；M7 接 TDS 后自然生效 |
 | H7 | 复合外键配对 | ⚠️ `constraint_column_usage` 不保证与 `key_column_usage` 同序，复合 FK 可能配错列（代码里已留 `shortcut:` 注释）；单列 FK（绝大多数）无影响 |
 | H8 | `verify:web` 的环境前置 | ⚠️ 新建 worktree 里 `web/node_modules` 不存在 → 需先 `npm --prefix web install`（非代码问题，已在本轮补跑） |
-| H9 | 待 owner 裁决 | 无新增。**O15（CM-005 判据收窄）** 仍待追认，M6 未触动 |
+| H9 | 待 owner 裁决 | 无新增。**O15（CM-005 判据收窄）已获 owner 2026-12-25 追认**；表级同步对齐三条口径；M6 未触动 |

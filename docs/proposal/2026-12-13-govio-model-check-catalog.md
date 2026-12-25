@@ -43,7 +43,7 @@
 | CM-002 | 名称超长 | 超过目标方言上限（取最严：PG 63 / MySQL 64 / Oracle 128） | error | ✅ |
 | CM-003 | 命名不符规范包 | 前缀/后缀/单复数/大小写风格（`dim_`/`fct_`/`hub_`/`lnk_`/`sat_` 等，规范包可配） | error | ✅ |
 | CM-004 | 拼音缩写或无意义名 | 命中规范包黑名单（`tmp`/`test`/`a1`/纯拼音首字母） | warn | ✅ |
-| CM-005 | 同名不同义 | 不同 domain 下同名表/列但 `definition`/`term_id` 不同 | error | ✅ |
+| CM-005 | 同名不同义 | 不同 domain 下同名表/列但 `definition`/`term_id` 不同；O15 追认（2026-12-25）：必须跨 domain，两侧均挂互不相同 `term_id` → 降 info，否则 error（表/列同口径） | error | ✅ |
 | CM-006 | 缺 note/定义 | 表或列既无 `definition` 也无 note | warn | ✅ |
 | CM-007 | 类型不在企业允许清单 | 如禁用 float 存金额、禁用 text 存码值、禁用无精度 decimal | error | ✅ |
 | CM-008 | 精度/标度不合理 | decimal 无 precision；scale > precision；长度 0 或超上限 | error | ✅ |

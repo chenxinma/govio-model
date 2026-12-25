@@ -337,6 +337,46 @@ describe("坏模型：CM 规则必须真的报得出来", () => {
     } finally { p.cleanup(); }
   });
 
+  it("CM-005 表级同口径（O15）：跨域未挂 term_id → error；双 term_id → info；同域不报", () => {
+    const tableCase = (domainA: string, termA: string, domainB: string, termB: string): string => {
+      const block = (schema: string, domain: string, definition: string, term: string, note: string): string[] => [
+        `Table ${schema}.thing [`,
+        `  domain: "${domain}",`,
+        `  definition: "${definition}"${term !== "" ? "," : ""}`,
+        ...(term !== "" ? [`  term_id: "${term}"`] : []),
+        "] {",
+        '  id bigint [pk, definition: "主键"]',
+        `  Note: '${note}'`,
+        "}",
+      ];
+      return [
+        ...block("s1", domainA, "甲实体", termA, "t1"),
+        ...block("s2", domainB, "乙实体", termB, "t2"),
+      ].join("\n");
+    };
+    const errP = tempProject(tableCase("crm", "", "sales", ""));
+    try {
+      const rr = checkProject({ manifestPath: errP.path, namingPackPath: NAMING_PACK });
+      const hit = rr.findings.find((f) => f.code === "CM-005" && /表名 "thing"/.test(f.message));
+      assert.equal(hit?.severity, "error", "跨域同名表不同义且未挂 term_id → error");
+    } finally { errP.cleanup(); }
+    const infoP = tempProject(tableCase("crm", "T_A", "sales", "T_B"));
+    try {
+      const rr = checkProject({ manifestPath: infoP.path, namingPackPath: NAMING_PACK });
+      const hits = rr.findings.filter((f) => f.code === "CM-005" && /表名 "thing"/.test(f.message));
+      assert.ok(hits.length === 1 && hits[0]!.severity === "info", "双 term_id 消歧应降 info");
+    } finally { infoP.cleanup(); }
+    const sameDomainP = tempProject(tableCase("crm", "", "crm", ""));
+    try {
+      const rr = checkProject({ manifestPath: sameDomainP.path, namingPackPath: NAMING_PACK });
+      assert.deepEqual(
+        rr.findings.filter((f) => f.code === "CM-005" && /表名 "thing"/.test(f.message)),
+        [],
+        "同 domain 内同名表不构成 CM-005"
+      );
+    } finally { sameDomainP.cleanup(); }
+  });
+
   it("门槛生效：有 error 级 finding → gate.pass = false 且阻塞清单非空（A9 雏形）", () => {
     assert.equal(r.gate.pass, false, "CM-002/003/007/008 是 error 级，应阻塞定稿");
     assert.ok(r.gate.blocking.length >= 1);

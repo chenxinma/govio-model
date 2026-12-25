@@ -147,14 +147,27 @@ const CM005: RuleDefinition = {
     }
     for (const [name, list] of [...byName.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
       if (list.length < 2) continue;
-      const meanings = new Set(list.map((x) => `${x.definition ?? ""}|${x.term ?? ""}`));
-      if (meanings.size > 1)
-        results.push(violation(
-          `表名 "${name}" 出现 ${list.length} 次但语义不同（definition/term_id 不一致，共 ${meanings.size} 种含义）：` +
-          list.map((x) => `${x.domain ?? "?"}→${x.definition ?? "(无定义)"}`).join("；") +
-          `。同名不同义会让术语挂接率与贯标率失真`,
-          list[0]!.at
-        ));
+      // 与列级同口径（O15，owner 2026-12-25 追认）：只比较有 definition/term_id 的表；必须跨 domain；
+      // 两侧都挂了互不相同的 term_id → 降 info，否则 error
+      const withMeaning = list.filter((x) => x.definition !== undefined || x.term !== undefined);
+      if (withMeaning.length < 2) continue;
+      const domains = new Set(withMeaning.map((x) => x.domain ?? ""));
+      if (domains.size < 2) continue;
+      const meanings = new Set(withMeaning.map((x) => `${x.definition ?? ""}|${x.term ?? ""}`));
+      if (meanings.size <= 1) continue;
+      const detail = withMeaning.map((x) => `${x.domain ?? "?"}.${name}→${x.definition ?? x.term ?? "?"}`).join("；");
+      const terms = new Set(withMeaning.map((x) => x.term));
+      const resolved = withMeaning.every((x) => x.term !== undefined) && terms.size === withMeaning.length;
+      results.push(resolved
+        ? note(
+            `表名 "${name}" 跨 ${domains.size} 个主题域含义不同，但已分别挂 term_id（${[...terms].sort().join(" / ")}）完成消歧：${detail}`,
+            withMeaning[0]!.at
+          )
+        : violation(
+            `表名 "${name}" 跨 ${domains.size} 个主题域含义不同且**未全部挂 term_id 消歧**（${meanings.size} 种含义）：${detail}。` +
+            `同名不同义会让术语挂接率与贯标率失真 —— 请给每一侧挂上各自的 term_id，或重命名表`,
+            withMeaning[0]!.at
+          ));
     }
 
     // 列级：跨表同名列但定义不同（只在两边都有定义时才判，避免把「未填」当「不一致」）
