@@ -1518,6 +1518,8 @@ checks:
     enabled: true
     needs: [dsl]
     hoberman: [Data, Structure]
+    params:
+      long_text_chars: 255
     fixture: tests/fixtures/PH/PH-006
   - code: PH-007
     group: PH

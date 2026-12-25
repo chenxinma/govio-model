@@ -53,6 +53,23 @@ describe("两份真实样例工程清单必须干净加载（集成回归）", (
     assert.equal(r.manifest!.governance.system_of_record, "crm_prod");
   });
 
+  it("targets（目标方言）合法时写进 manifest；未知方言报 CFG-045（M4：PH-001/002/007 的判据来源）", () => {
+    withManifest(MINIMAL + "\ntargets: [postgres, duckdb, trino]\n", (path) => {
+      const r = loadManifest(path);
+      assert.deepEqual(r.findings.filter((f) => f.severity === "error"), [], "合法方言不该报 error");
+      assert.deepEqual(r.manifest!.targets, ["postgres", "duckdb", "trino"]);
+    });
+    withManifest(MINIMAL + "\ntargets: [postgres, sqlserver]\n", (path) => {
+      const r = loadManifest(path);
+      assert.ok(codes(r.findings).includes("CFG-045"), "未知方言应报 CFG-045");
+      assert.equal(r.manifest, undefined, "有 error 时不产出 manifest（不猜目标库）");
+    });
+    withManifest(MINIMAL, (path) => {
+      const r = loadManifest(path);
+      assert.equal(r.manifest!.targets, undefined, "未声明 targets 不猜默认值（PH 组据此降 unknown，D28）");
+    });
+  });
+
   it("inputs.materials 为空 / tds_source 为 null 时只出 info，不阻塞（R11 / D33）", () => {
     const r = loadManifest("models/crm/model.yaml");
     assert.ok(codes(r.findings).includes("CFG-034"), "素材为空应提示判据降 unknown");

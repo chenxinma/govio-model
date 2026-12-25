@@ -1,0 +1,7 @@
+// PH-008（bad）：timestamp 列未声明时区语义 → warn
+Table event_log [
+  domain: "ops"
+] {
+  id bigint [pk]
+  occurred_at timestamp [not null]
+}

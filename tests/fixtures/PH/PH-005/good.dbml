@@ -1,0 +1,17 @@
+// PH-005（good）：12 列，未到阈值 → 零误报
+Table wide_event [
+  domain: "ops"
+] {
+  id bigint [pk]
+  attr_001 varchar(64)
+  attr_002 varchar(64)
+  attr_003 varchar(64)
+  attr_004 varchar(64)
+  attr_005 varchar(64)
+  attr_006 varchar(64)
+  attr_007 varchar(64)
+  attr_008 varchar(64)
+  attr_009 varchar(64)
+  attr_010 varchar(64)
+  attr_011 varchar(64)
+}

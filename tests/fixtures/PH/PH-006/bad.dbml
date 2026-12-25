@@ -1,0 +1,12 @@
+// PH-006（bad）：text 列进索引 + varchar(400)（≥ 阈值 255）做主键 → warn
+Table document [
+  domain: "dms"
+] {
+  id varchar(400) [pk]
+  body text [not null]
+  title varchar(200) [not null]
+
+  indexes {
+    body
+  }
+}

@@ -1,0 +1,9 @@
+// PH-004（bad）：统计素材说 event_log 约 2 亿行，但没有 partition_by 声明 → warn
+Table event_log [
+  domain: "ops",
+  update_frequency: "实时"
+] {
+  id bigint [pk]
+  occurred_on date [not null]
+  payload varchar(400)
+}

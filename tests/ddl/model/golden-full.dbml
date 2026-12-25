@@ -1,0 +1,48 @@
+// M4 的 DDL 黄金语料（tests/ddl 专用，不参与 A4 夹具验收）
+//
+// 覆盖 emit-from-model 需要处理的每一类物理构造：
+//   · 枚举（duckdb → CREATE TYPE AS ENUM；trino → VARCHAR + 逻辑约束）
+//   · 单列主键 + increment（duckdb → CREATE SEQUENCE + nextval；trino → 不落地）
+//   · 复合主键（在 indexes 块上，不在 field.pk 上——实测契约）
+//   · 表级唯一索引 / 普通索引 / 外键
+//   · 大字段（text）与带参数的 varchar
+//   · definition → COMMENT（F4）：字段 code 同时有原生 note，用于测「两者都保留」
+Enum order_status {
+  created
+  paid
+  closed
+}
+
+Table customer [
+  domain: "crm",
+  definition: "客户主数据（3NF 贴源）"
+] {
+  id bigint [pk, increment, definition: "客户代理主键（无业务含义）"]
+  tenant_id bigint [not null]
+  code varchar(32) [not null, note: '原生注释', definition: "客户编码"]
+  status order_status [not null, default: 'created', definition: "客户状态"]
+  profile text [definition: "画像原文"]
+  created_at timestamp [not null, timezone: "UTC", definition: "创建时间"]
+
+  Note: '客户主数据'
+
+  indexes {
+    (tenant_id, code) [unique, name: 'ux_tenant_code']
+    status [name: 'ix_status']
+  }
+}
+
+Table order_item [
+  domain: "order"
+] {
+  customer_id bigint [not null, definition: "所属客户"]
+  seq_no int [not null, definition: "行号"]
+  amount decimal(18,2) [not null, definition: "行金额"]
+  remark varchar(400)
+
+  indexes {
+    (customer_id, seq_no) [pk]
+  }
+}
+
+Ref: customer.id < order_item.customer_id

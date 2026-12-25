@@ -1,0 +1,10 @@
+// PH-004（good）：同样约 2 亿行，但声明了 partition_by → 零误报
+Table event_log [
+  domain: "ops",
+  update_frequency: "实时",
+  partition_by: "occurred_on（按月分区）"
+] {
+  id bigint [pk]
+  occurred_on date [not null]
+  payload varchar(400)
+}

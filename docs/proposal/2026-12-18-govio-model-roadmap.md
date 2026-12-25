@@ -132,7 +132,7 @@
 | **M1 DSL 内核** | DSL 文本 ↔ model JSON 双向可信 | ✅ **主体完成（2026-12-18，实测记录见 §12）**。已落地：`dsl/` 单/多文件 parse（**`use * from` 闭包递归收集**）、`e.diags` → findings（F1）、**§4 全量 metadata 键注册表**（含 Star/Vault 键占位，未知键 warn）、**类型归一 pass**（R1）、**PositionIndex 位置旁路（F7，缺失型检查靠它定位）**、`checks.default.yaml` 141 条 + 加载器（D30，放宽必须留痕）、三主题域样例工程。**未做**：~~prettier 规范化~~（F8 证明不可行 → O13）、ChangeSet DSL diff（G2，M3 前补）、`secret-guard`/`prompt-injection` 定点移植（G4，M3 入口） | — | 三主题域样例可 parse；metadata round-trip 无损；诊断带 `path:line:col`；~~格式化字节稳定~~ → **导出物字节稳定（`verify:determinism`，源文本规范化转 O13）**；`checks.default.yaml` 可被引擎读取并列出 141 条 —— **已全部达成（除 O13）** | **M** | M0 |
 | **M2 3NF 规则集**（主线） | **端到端竖切**：DSL → 引擎 → findings → PR 评论格式 | ✅ **已完成（2026-12-24，实测记录见 §14）**；规则引擎内核（三态、确定排序 severity→code→path→line、纯函数、**按 `checks.yaml` 加载**）；**Tier-0 非 PH 全量**；夹具语料库骨架 + 表驱动 runner（§5）；**默认企业规范包**（CM-003/004/007 的前缀/类型白名单/黑名单，否则无法测）；findings 导出 `path:line:code:message`。D35–D37 后交付 **30 条**（N3-004/CV-009/DQ 3 条不做） | **30**：CM 9 · N3 13 · XS 7 · CV 1 | 30 条各 ≥1 用例；CM/N3/XS 每组 ≥2 违例命中、正确样本零误报；A7 的 PR 评论格式 golden 绿（已达成） | **M** | M1 |
 | **M3 素材·覆盖·治理** | 治理价值落地（V1/V4） | `templates/`（T1–T4 JSON Schema、导入即校验、脏数据定位行列、ID 唯一性、多值分隔）；`coverage/`（**业务过程 × 实体/表矩阵**、四率、需求追溯、孤儿检测）；`governance/`（**domain 级继承** R14、CDE/分级/保留期、证据包三件套目录）；CODEOWNERS 由 T4 生成。**GL-006/009、GV-006/007 在本里程碑就实现**，按 D28 先用 stub adapter + 降 `unknown`，M7 接上真数据后自然生效 | **30**：GL 11 · GV 15 · CV 4 | **A8 绿**（四份脏样本各报出且定位行列；干净样本四率可算且数值正确）；GL/GV/CV 三组各 ≥2 违例 | **M** | M2 |
-| **M4 lowering + 五方言 DDL** | 物理产出（V2） | `lowering/`：**3NF 语义构件 → 物理表/列/约束**；`ddl/`：pg/mysql/oracle 走 DBML 原生，**duckdb 与 trino 走 emit-from-model（D25）**，共用降级 emitter 骨架；trino 逻辑约束清单（PK/FK/UNIQUE/ENUM 不丢，转说明书章节）；**不出 `WITH`（D32）**；**内存 DuckDB 自检进 CI（D34）** | **8**：PH 全组 | **A2 绿**（duckdb DDL 在内存 DuckDB 零报错；trino golden + 黑名单断言：无 PK/FK/ENUM/INDEX/nextval） | **M** | M2 |
+| **M4 lowering + 五方言 DDL** | 物理产出（V2） | ✅ **已完成（2026-12-25，实测记录见 §18）**；`lowering/`：**3NF 语义构件 → 物理表/列/约束**；`ddl/`：pg/mysql/oracle 走 DBML 原生，**duckdb 与 trino 走 emit-from-model（D25）**，共用降级 emitter 骨架；trino 逻辑约束清单（PK/FK/UNIQUE/ENUM 不丢，转说明书章节）；**不出 `WITH`（D32）**；**内存 DuckDB 自检进 CI（D34）** | **8**：PH 全组 | **A2 绿**（duckdb DDL 在内存 DuckDB 零报错；trino golden + 黑名单断言：无 PK/FK/ENUM/INDEX/nextval） | **M** | M2 |
 | **M5 说明书·门槛·Scorecard** | **一期主产物**（D12） | ✅ **已完成（2026-12-24，实测记录见 §15）**；`docs/`：12 节渲染（Markdown 先行 → 自包含 HTML + Mermaid；第 2 节矩阵降维、**第 7 节占位**）；`scorecard/`：自动 7 类打分（3NF 侧码组）+ 人判 3 类（一期只记「未裁决」= SC-003 info）、分数持久化、**`pilot-log.jsonl` 追加**（为二期定阈值攒分布）；门槛：error>0 挡 `approved`、「仅参考」模式 + 留痕（SC-004）；unknown 汇总 → 人工确认清单 | **5**：SC 全组 | **A1 绿**（12 节齐 + 双跑字节一致）、**A9 绿**、**A10 绿**（已达成，自包含 HTML 留待后续） | **M** | M3 |
 | **M6 逆向 + 画布 + Agent** | 把既成事实变成可讨论的文本（I3） | 逆向流水线（`observe info/load/explore` + `query` → 拼 CREATE TABLE → `importer.import()` → 类型归一 → 证据回填 → **提议区**；一期目标为**贴源 3NF**）；画布：**只读渲染 + 双向定位（D26）**、概念/逻辑/物理/主题域四视图、分层 + 分组折叠布局、矩阵视图；首启向导（模型来源 + 范式档位 + 素材导入）；`skills/govio-model`（DSL 书写规范、metadata 继承约定、**diags 回喂的校验-修正循环**、无证据不建构件 R9）；会话持久化 / bundle / 只读分享（定点移植） | **6**：RV 全组（除 RV-007） | **A3 绿**（`observe info` → 画布出节点、FK 基数 unknown、evidence 可见）、**A5 绿** | **L** | M2（只读渲染可在 M1 后先起） |
 | **M7 TDS 只读集成**（旁路） | I4 前半：质量规则覆盖统计（另计）+ 影响分析数据源 | `tds/`：**`tds-source.yaml` 标准结构 + SQL 取数配置（D33）** → 结构自检 → 经 govio-cli 只读拉取 → **统一中间结构** → **质量规则覆盖统计（D37：独立统计产物，不作检查规则/不进 findings/gate/Scorecard）**；**CSV adapter** 映射到同一标准结构（R18 降级）；说明书第 10 节带覆盖统计与未关闭工单数；T2 从 TDS 自动预填；**只读，工具层禁 DML/DDL** | **1**：XS-003；另加质量规则覆盖统计（非检查） | XS-003 命中；覆盖统计清单可出；**直连不可用 → CSV 路走通，其余交付不受影响** | **M** | M1 + 外部（账号/网络） |
@@ -631,3 +631,67 @@ scripts/verify-determinism.ts  # A1 判据的一半（已改为闭包感知，�
 | metadata 关联（`dq_rules` 等） | ✅ 保留登记与 schema 校验（`src/dsl/metadata.ts`） |
 | 质量覆盖统计模块 | ⏸ 待 M7 与 `tds-source.yaml` 标准结构一起实现（独立统计产物，不进检查链） |
 | 基线对账 | 登记 enabled 93 = 80 生效设计约束 + 11 DQ（另行统计）+ 2 放弃（N3-004、CV-009） |
+
+---
+
+## 18. M4 实测记录（2026-12-25，lowering + 五方言 DDL + PH 8 条 + DuckDB 自检）
+
+### 18.1 出口判据达成情况
+
+| 判据 | 结果 | 证据 |
+|---|---|---|
+| **A2 · duckdb 内存自检**（D34） | ✅ | `scripts/verify-ddl.ts`：**78 个模型**（`models/` 2 个入口 + `tests/fixtures/` 76 份夹具）× duckdb DDL 在**内存 DuckDB**（`@duckdb/node-api`，v1.5 系同源）执行，**零报错 78/78**；另对每份模型跑两轮 emit，字节一致 |
+| **A2 · trino golden + 黑名单**（D32） | ✅ | 黑名单 `PRIMARY KEY / FOREIGN KEY / REFERENCES / UNIQUE / ENUM / CREATE INDEX / nextval / SEQUENCE / WITH (` 对 **78/78** 模型零命中；4 份 DDL golden（`crm`、`golden-full` 各 duckdb/trino）+ 1 份逻辑约束清单 golden 逐字节一致 |
+| **A2 · 五方言双跑字节一致**（A1） | ✅ | `verify:determinism` 扩为 **json + postgres/mysql/oracle/duckdb/trino = 6 种导出 × 2 入口 × 5 轮 = 60 次比对**；`verify:ddl` 另守自研 emitter **78 × 2 方言 = 156** 次比对，全一致 |
+| **PH 8 条实现 + 每条一对夹具** | ✅ | `src/semantics/rules/ph.ts`（001–008 全实现，注册进 `ALL_RULES` → 38 条）；`tests/fixtures/PH/PH-00x/{bad,good}.dbml` 8 对 16 份；bad 必命中、good 零误报、缺素材降 unknown 三条测试；`verify:catalog` 夹具覆盖 **38/93** |
+| **F4 修正（§11.2）** | ✅ | `src/ddl/index.ts` 在原生导出**前**把 `commentOf(note, metadata)` 写回 `note`，导出后**复位**；`tests/ddl/ddl.test.ts` 的 F4 组钉住 pg/mysql/oracle 三方言 + 复位语义 + 幂等 |
+| **统一门面** `emitDdl(model, dialect)` | ✅ | `src/ddl/index.ts`：pg/mysql/oracle → `@dbml/core` 原生（不重写，D25）；duckdb/trino → `lower()` + 共用降级骨架（`emit-degraded.ts`），三分类 = 保留 / 改写 / 逻辑约束 / 丢弃 |
+| 门禁 | ✅ | `npm run verify` 退出码 0（新增 `verify:ddl` 已接入链）；`npm test` **293 通过**（M2/M5 基线 282 + 11） |
+
+> **Scorecard 口径变化（对 §15.2 的补充，不改旧记录）**：§15.2 写的「Data 类签仅剩 PH-*（M4 前未计分 `null`）」M4 后翻篇 —— `models/sample` 的 PH-005/006/008 判定 `consistent`、PH-001 降 `unknown`、PH-003/004 因缺统计素材被 `skip` → **Data 类首次计分（100）**，`auto_total` 相应变化（仍不阻塞，D17）。
+
+**为什么 `@duckdb/node-api` 而不是 wasm（D34 二选一）**：node-api 直接用原生引擎，与 DuckDB 官方版本同源（本机 v1.5 系参考实现），执行语义不因 wasm 打包漂移；wasm 多一层 emscripten 文件系统与初始化，CI 首跑成本更高。两者都免凭据、纯内存，安全性无差别。锁定版本 `2.0.1-r.2`（与 `@dbml/core@13.1.1` 同样的「锁版本 + 契约测试」纪律）。
+
+### 18.2 实测契约事实（已钉进代码 / golden）
+
+| # | 实测事实 | 影响 | 钉在哪 |
+|---|---|---|---|
+| **G1** | **DuckDB 建表时即校验外键，且要求被引用表已存在**；不支持 `ALTER TABLE … ADD CONSTRAINT` | 外键必须先做**拓扑排序**再建表；**环（N3-007）无解** → 环上的外键降级为注释 + `degraded` 记录（`action: dropped`），否则整份 DDL 报错 | `emit-degraded.ts` 的 `orderTables()` + N3-007 夹具在 verify:ddl 中真实执行 |
+| **G2** | **DuckDB 拒绝类型不兼容的外键**（`int` 列引用 `bigint` 键 → `Binder Error`） | N3-006（类型不一致）这类**已被规则判为 error 的模型**仍要能生成可执行 DDL → 不兼容外键**降为逻辑约束**（`action: logical_only`），不让「模型有缺陷」变成「生成的 DDL 跑不起来」 | `incompatibleReason()`；N3-006 夹具在 verify:ddl 中执行 |
+| **G3** | DuckDB 的**默认 schema 是 `main`，而 DBML 默认是 `public`** | emit 侧把 `public` 映射为**不限定名**，其它 schema 先 `CREATE SCHEMA IF NOT EXISTS` 再限定引用（否则 `Catalog Error: Schema does not exist`） | `DUCKDB_PROFILE.qualify/preamble` + 一份跨 schema 夹具（N3-005）真实执行 |
+| **G4** | `@dbml/core` 的 **postgres 导出其实有列级 `COMMENT`**（`COMMENT ON COLUMN`），spec §7 原写「postgres 无列级 COMMENT」**与实测不符** | F4 的 note 映射在 pg 上同样生效（不是只对 mysql/oracle）；spec §7 该句应在下次修订时改正 | `tests/ddl/ddl.test.ts` F4 组的三方言断言 |
+| **G5** | **note 回写必须复位**：`ModelExporter` 读的就是 `field.note`，写回后不还原会污染同一 `database` 的后续导出（json / 其它方言） | `emitDdl` 用 `try/finally` 复位；同输入第二次导出仍幂等 | 同上「note 回写会复位」一条 |
+| **G6** | 枚举列的 `type_name` 就是 **Enum 名**（`order_status`），与基类型混在同一字段里；`field.type.args` 与 `type_name` 双份参数（F9） | 类型映射必须**先查 Enum 表**再查类型表，否则 enum 会被当自定义类型透传；`varchar(32)` → base `varchar` + args `32` | `lower()` + 「枚举列的 enumValues 来自 Enum 声明」「F9」两条测试 |
+| **G7** | **PH-001 与 DDL emitter 共用同一份数据**（trino 逻辑约束清单）：`trinoLogicalConstraints(lower(model))` | 说明书/规则/DDL 三处不会出现「一个说降级了、一个说没降级」 | `ph.ts` PH-001 直接 import `ddl/trino.ts` |
+| **G8** | `increment` 在 duckdb 只改写为 `CREATE SEQUENCE` + `DEFAULT nextval('表_列_seq')`，**列类型不变**（没有 `BIGINT`→序列类型联动） | 迁移脚本要知道序列名（PH-002 的 message 里点明）；`@dbml/core` 原生路径的 `SERIAL`/`IDENTITY` 不会出现在 emit 方言里 | duckdb golden + 「increment → CREATE SEQUENCE」测试 |
+
+### 18.3 新增模块 / 文件
+
+```
+src/lowering/index.ts          # 3NF 语义构件 → 物理表/列/约束/枚举/外键（纯函数、固定键序、F4 的 commentOf）
+src/ddl/dialects.ts            # 五方言清单（DIALECTS / NATIVE / EMITTED）+ trino 连接器占位（D32）
+src/ddl/emit-degraded.ts       # duckdb/trino 共用的降级骨架：保留 / 改写 / 逻辑约束 / 丢弃 + 拓扑建表
+src/ddl/duckdb.ts              # duckdb profile（identity→SEQUENCE、enum→CREATE TYPE、COMMENT ON）
+src/ddl/trino.ts               # trino profile（PK/FK/UNIQUE/INDEX/ENUM 不落地）+ 逻辑约束清单渲染
+src/ddl/index.ts               # 统一门面 emitDdl / emitAllDdl + F4 的 definition→note（导出后复位）
+src/semantics/rules/ph.ts      # PH-001..008
+scripts/verify-ddl.ts          # A2：内存 DuckDB 自检 + trino 黑名单/golden + emit 确定性
+scripts/lib/entries.ts         # verify:ddl / verify:determinism 共用的「模型入口」收集
+tests/ddl/{ddl.test.ts,golden.ts,model/golden-full.dbml,golden/*}  # 25 条测试 + 5 份 golden
+tests/fixtures/PH/PH-00x/      # 8 对夹具（部分带 fixture.json：目标方言 / 统计素材）
+```
+
+**新增 metadata 键**（`src/dsl/metadata.ts`）：`charset`、`collation`（表/列，PH-007 判据来源）。`partition_by`、`timezone` 早已在册（PH-004/008 用）。**`model.yaml` 新增可选 `targets`**（目标方言名单，`CFG-044/045` 校验）：PH-001/002/007 靠它判目标库，**未声明 → 降 unknown**（D28，不猜目标方言）。
+
+### 18.4 待 owner 裁决 / 未完成项（诚实记账）
+
+| # | 项 | 说明 |
+|---|---|---|
+| **J1** | **trino 目标连接器未定**（iceberg / hive / memory） | 一期取保守值 `memory`（`DEFAULT_TRINO_CONNECTOR`），且**不进 DDL 文本**（D32：一期不出 `WITH`）。二期要出连接器属性/分区表达时，先裁连接器，再改这一处常量 |
+| **J2** | **trino 逻辑约束清单未接进说明书第 12 节** | 本期输出的是**独立确定性产物**（`trinoLogicalConstraints()` + `renderTrinoLogicalConstraints()` + golden）。接进 `docs/design-doc.ts` 会改动 A1 的 12 节渲染与 docs 测试，本里程碑不做（按任务约定「优先独立产物」）→ 留待说明书草案修订 |
+| **J3** | PH-003/004 的**统计素材**只有内存形状（`Materials.stats`） | 尚未有 T1–T4 模板与文件加载器（属 M3 素材范围）。当前缺素材一律 `skip → unknown`（D28），不猜查询模式与行数 |
+| **J4** | **PH-002 未共用 emitter 的降级记录** | PH-001 共用 trino 逻辑约束清单，但 PH-002 是「读 increment + targets」直接判（等价于 duckdb emitter 的改写条件）。若二期要「规则 = emitter 的唯一真源」，把 duckdb 的 identity 记录也导成规则输入 |
+| **J5** | **DBML 的 `checks`（CHECK 约束）未建模** | 实测 json 里只有 `checkIds`，我们的模型不声明 check；五方言 DDL 的 CHECK 生成留待需要时补（spec §7 表里对 pg/mysql/oracle 的 CHECK 走原生导出，已覆盖） |
+| **J6** | **trino DDL 未做真实语法校验** | 只做 golden + 黑名单（无 Trino 实例、无连接器，D32 一期不出 `WITH`）。要真验需 owner 定连接器 + 一个可连的 Trino（或 trino-cli `--execute` 干跑） |
+| **J7** | **spec §7 一句与实测不符**（G4：postgres 有列级 COMMENT） | 已在本节记录，**未改 spec**（避免同时改动 A6 golden 与 docs 守护）；下次文档修订时一并改 |
+| **J8** | 未做（范围外） | Star/DV lowering（D27/D29）、Oracle/Trino 二期特性、分区/分桶 DDL（D32）、M3 素材与 M6 逆向（不属于 M4） |
