@@ -1,0 +1,19 @@
+// XS-005（good）：合规样本，本码零命中
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "客户主键"]
+  code varchar(20) [definition: "客户编码"]
+}
+Table customer_mart [
+  layer: "mart",
+  kind: "entity",
+  domain: "crm",
+  source: "crm_prod.public.customer"
+] {
+  id bigint [pk, definition: "代理键"]
+  code varchar(20) [definition: "客户编码"]
+}

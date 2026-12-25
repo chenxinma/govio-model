@@ -1,0 +1,9 @@
+// XS-001（bad）：集市层共享实体（kind=dimension）无上游 source 映射 → error
+
+Table dim_customer [
+  layer: "mart",
+  kind: "dimension",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "客户维代理键"]
+}

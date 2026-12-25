@@ -1,0 +1,11 @@
+// N3-013（bad）：声明的键被其他属性决定（code>id）→ error
+
+Table region [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  dependencies: "code>id"
+] {
+  id bigint [pk]
+  code varchar(10) [definition: "大区编码"]
+}

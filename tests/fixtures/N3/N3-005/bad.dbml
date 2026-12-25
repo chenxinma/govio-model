@@ -1,0 +1,16 @@
+// N3-005（bad）：同名表出现在两个 schema，FK 目标不唯一（悬空）→ error
+
+Table customer {
+  id bigint [pk]
+}
+
+Table s2.customer {
+  id bigint [pk]
+}
+
+Table orders {
+  id bigint [pk]
+  customer_id bigint
+}
+
+Ref: customer.id < orders.customer_id

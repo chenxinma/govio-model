@@ -1,0 +1,20 @@
+// XS-007（bad）：下游出现上游没有的列且未标 derived → error
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "客户主键"]
+  code varchar(20) [definition: "客户编码"]
+}
+Table customer_mart [
+  layer: "mart",
+  kind: "entity",
+  domain: "crm",
+  source: "crm_prod.public.customer"
+] {
+  id bigint [pk, definition: "代理键"]
+  code varchar(20) [definition: "客户编码"]
+  nickname varchar(50) [definition: "昵称"]
+}

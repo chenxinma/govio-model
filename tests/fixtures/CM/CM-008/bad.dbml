@@ -1,0 +1,10 @@
+// CM-008（bad）：decimal 无 precision → error
+
+Table orders [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+  unit_price decimal [definition: "单价"]
+}

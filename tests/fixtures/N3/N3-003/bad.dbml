@@ -1,0 +1,12 @@
+// N3-003（bad）：非键属性决定非键属性（city>region）→ error
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  dependencies: "city>region"
+] {
+  id bigint [pk]
+  city varchar(50) [definition: "城市"]
+  region varchar(50) [definition: "大区"]
+}

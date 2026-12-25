@@ -1,0 +1,10 @@
+// CM-007（good）：合规样本，本码零命中
+
+Table orders [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+  total_amount decimal(18,2) [definition: "订单金额"]
+}

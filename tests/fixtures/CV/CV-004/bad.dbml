@@ -1,0 +1,9 @@
+// CV-004（bad）：表无需求来源也无业务过程归属 → warn
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+}

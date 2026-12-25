@@ -1,0 +1,10 @@
+// N3-006（good）：合规样本，本码零命中
+
+Table customer {
+  id bigint [pk]
+}
+Table orders {
+  id bigint [pk]
+  customer_id bigint
+}
+Ref: customer.id < orders.customer_id

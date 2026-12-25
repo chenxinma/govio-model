@@ -1,0 +1,10 @@
+// N3-004（bad）：多值列（tags 存逗号分隔值）→ error
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+  tags varchar(500) [definition: "客户标签（逗号分隔）"]
+}

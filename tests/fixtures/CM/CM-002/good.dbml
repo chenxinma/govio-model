@@ -1,0 +1,5 @@
+// CM-002（good）：合规样本，本码零命中
+
+Table customer_profile {
+  id bigint [pk, definition: "主键"]
+}

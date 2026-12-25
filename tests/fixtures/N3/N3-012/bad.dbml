@@ -1,0 +1,15 @@
+// N3-012（bad）：关联表两个 FK 无复合 PK/unique → warn
+
+Table customer {
+  id bigint [pk]
+}
+Table product {
+  id bigint [pk]
+}
+Table customer_product {
+  id bigint [pk]
+  customer_id bigint
+  product_id bigint
+}
+Ref: customer.id < customer_product.customer_id
+Ref: product.id < customer_product.product_id

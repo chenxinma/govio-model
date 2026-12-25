@@ -1,0 +1,9 @@
+// N3-011（bad）：M:N 关系直接落 `<>`，无关联表 → error
+
+Table product {
+  id bigint [pk]
+}
+Table customer {
+  id bigint [pk]
+}
+Ref: product.id <> customer.id

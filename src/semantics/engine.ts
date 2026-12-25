@@ -15,7 +15,8 @@ import { collectSources, parseModel } from "../dsl/parse.ts";
 import type { ParsedModel } from "../dsl/parse.ts";
 import { validateModelMetadata } from "../dsl/metadata.ts";
 import type { Finding, TypeRewrite } from "../dsl/types.ts";
-import { compareFindings, toPrComment } from "../dsl/types.ts";
+import { compareFindings } from "../dsl/types.ts";
+import { formatPrComments } from "./report-format.ts";
 import { loadManifest } from "../project/manifest.ts";
 import type { ModelManifest } from "../project/manifest.ts";
 import { loadChecks } from "./checks.ts";
@@ -184,9 +185,9 @@ function emptyReport(findings: Finding[]): ProjectReport {
   };
 }
 
-/** 导出给 CLI / PR 集成：findings → `path:line:code:message` 行内评论（A7） */
+/** 导出给 CLI / PR 集成：findings → `path:line:code:message` 行内评论（A7，唯一格式实现在 report-format.ts） */
 export function toPrComments(findings: Finding[]): string {
-  return findings.map(toPrComment).join("\n");
+  return formatPrComments(findings);
 }
 
 /** 按 severity 汇总（说明书第 6/11 节用） */

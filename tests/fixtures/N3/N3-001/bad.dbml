@@ -1,0 +1,9 @@
+// N3-001（bad）：无 PK 也无候选键 → error
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  code varchar(32) [definition: "客户编码"]
+}

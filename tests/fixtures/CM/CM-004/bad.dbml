@@ -1,0 +1,9 @@
+// CM-004（bad）：表名命中黑名单（tmp）→ warn
+
+Table tmp [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+}

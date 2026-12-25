@@ -1,0 +1,10 @@
+// N3-006（bad）：FK 两端类型不一致（bigint vs int）→ error
+
+Table customer {
+  id bigint [pk]
+}
+Table orders {
+  id bigint [pk]
+  customer_id int
+}
+Ref: customer.id < orders.customer_id

@@ -1,0 +1,9 @@
+// DQ-004（bad）：表无 freshness_sla → warn
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+}

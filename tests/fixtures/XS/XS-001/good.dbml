@@ -1,0 +1,10 @@
+// XS-001（good）：合规样本，本码零命中
+
+Table dim_customer [
+  layer: "mart",
+  kind: "dimension",
+  domain: "crm",
+  source: "crm_prod.public.customer"
+] {
+  id bigint [pk, definition: "客户维代理键"]
+}

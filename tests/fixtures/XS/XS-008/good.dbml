@@ -1,0 +1,18 @@
+// XS-008（good）：合规样本，本码零命中
+
+Table region_dim [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  code varchar(10) [pk, definition: "大区编码"]
+}
+Table address [
+  layer: "source",
+  kind: "entity",
+  domain: "order"
+] {
+  id bigint [pk, definition: "地址主键"]
+  code varchar(10) [definition: "大区编码"]
+}
+Ref: region_dim.code < address.code

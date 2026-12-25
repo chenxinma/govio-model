@@ -5,13 +5,20 @@
  * `checks.default.yaml` 的 enabled 集合决定，缺输入时按 needs 降 unknown（D28）。
  *
  * 加一条规则 = 这里加一行 + 一个纯函数 + 一对夹具（三件同 PR，路线图 §5）。
- * `verify:catalog` 会反查「enabled 但未注册」与「注册了但清单里没有」两种漂移。
+ * `verify:catalog` 会反查「enabled 但未注册」与「注册了但清单里没有」两种漂移；
+ * `verify:fixtures` 反查「已实现但没夹具」。
  */
 import type { RuleDefinition, RuleRegistry } from "../rule.ts";
 import { CM_RULES } from "./cm.ts";
+import { N3_RULES } from "./n3.ts";
+import { XS_RULES } from "./xs.ts";
+import { DQ_RULES } from "./dq.ts";
+import { CV_RULES } from "./cv.ts";
 
-/** 全部已实现规则。M2 首批 = CM 组 9 条；N3/XS/DQ/CV 逐批加入。 */
-export const ALL_RULES: readonly RuleDefinition[] = [...CM_RULES];
+/** 全部已实现规则。M2 = CM 9 + N3 14 + XS 7 + DQ 3 + CV 2 = 35 条。 */
+export const ALL_RULES: readonly RuleDefinition[] = [
+  ...CM_RULES, ...N3_RULES, ...XS_RULES, ...DQ_RULES, ...CV_RULES,
+];
 
 export function buildRegistry(rules: readonly RuleDefinition[] = ALL_RULES): RuleRegistry {
   const map = new Map<string, RuleDefinition>();

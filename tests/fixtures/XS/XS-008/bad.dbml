@@ -1,0 +1,18 @@
+// XS-008（bad）：跨主题域引用共享实体的同名同义列（code）定义不一致 → warn
+
+Table region_dim [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  code varchar(10) [pk, definition: "大区编码"]
+}
+Table address [
+  layer: "source",
+  kind: "entity",
+  domain: "order"
+] {
+  id bigint [pk, definition: "地址主键"]
+  code varchar(10) [definition: "邮政编码"]
+}
+Ref: region_dim.code < address.code

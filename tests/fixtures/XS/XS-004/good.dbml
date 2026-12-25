@@ -1,0 +1,11 @@
+// XS-004（good）：合规样本，本码零命中
+
+Table sales_summary [
+  layer: "mart",
+  kind: "entity",
+  domain: "order",
+  source: "oms_prod.public.orders"
+] {
+  id bigint [pk, definition: "汇总代理键"]
+  total_amount decimal(18,2) [definition: "合计金额"]
+}

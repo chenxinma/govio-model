@@ -149,6 +149,8 @@ checks:
     enabled: true
     needs: [dsl]
     hoberman: [Correctness, Structure]
+    params:
+      min_non_key_attributes: 3
     fixture: tests/fixtures/N3/N3-002
   - code: N3-003
     group: N3
@@ -160,6 +162,8 @@ checks:
     enabled: true
     needs: [dsl]
     hoberman: [Correctness, Structure]
+    params:
+      min_non_key_attributes: 3
     fixture: tests/fixtures/N3/N3-003
   - code: N3-014
     group: N3
@@ -171,6 +175,8 @@ checks:
     enabled: true
     needs: [dsl]
     hoberman: [Correctness, Structure]
+    params:
+      min_non_key_attributes: 3
     fixture: tests/fixtures/N3/N3-014
   - code: N3-004
     group: N3
@@ -182,6 +188,9 @@ checks:
     enabled: true
     needs: [dsl]
     hoberman: [Correctness, Structure]
+    params:
+      multivalue_name_patterns:
+        - "^(tags?|labels?|list|items|csv|multi_.*|.*_list|.*_ids|.*_array)$"
     fixture: tests/fixtures/N3/N3-004
   - code: N3-005
     group: N3
@@ -248,6 +257,8 @@ checks:
     enabled: true
     needs: [dsl]
     hoberman: [Correctness, Structure]
+    params:
+      min_non_key_attributes: 3
     fixture: tests/fixtures/N3/N3-010
   - code: N3-011
     group: N3
@@ -1361,6 +1372,16 @@ checks:
     enabled: true
     needs: [dsl]
     hoberman: [Data]
+    params:
+      vague_threshold_terms:
+        - 少量
+        - 部分
+        - 大约
+        - 左右
+        - 大概
+        - 大多数
+        - 少数
+        - 视情况
     fixture: tests/fixtures/DQ/DQ-011
   - code: RV-001
     group: RV

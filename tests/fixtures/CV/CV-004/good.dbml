@@ -1,0 +1,10 @@
+// CV-004（good）：合规样本，本码零命中
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  requirement_refs: "[\"REQ-2026-001\"]"
+] {
+  id bigint [pk, definition: "主键"]
+}

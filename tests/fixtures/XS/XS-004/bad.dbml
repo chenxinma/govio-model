@@ -1,0 +1,10 @@
+// XS-004（bad）：集市层普通表无上游映射 → warn
+
+Table sales_summary [
+  layer: "mart",
+  kind: "entity",
+  domain: "order"
+] {
+  id bigint [pk, definition: "汇总代理键"]
+  total_amount decimal(18,2) [definition: "合计金额"]
+}

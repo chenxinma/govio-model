@@ -1,0 +1,7 @@
+models/crm/source.dbml:2:DSL-3022:Invalid edge
+models/crm/source.dbml:9:N3-003:同表同码不同列（column 排序在后）
+models/crm/source.dbml:9:N3-003:表 "customer" 存在传递依赖：city>region
+models/order/source.dbml:31:N3-005:FK 悬空：表 customer 在模型中不存在
+models/crm/source.dbml:9:GL-002:customer.name 缺定义（definition）
+models/crm/source.dbml:4:CM-005:列名 "code" 跨 2 个主题域含义不同，但已分别挂 term_id 完成消歧
+models/crm/source.dbml:4:N3-014:表 "customer" 有 3 个非键属性但未声明 dependencies

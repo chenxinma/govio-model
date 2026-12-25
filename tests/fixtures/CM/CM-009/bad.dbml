@@ -1,0 +1,9 @@
+// CM-009（bad）：表前缀属别的主题域：domain=crm 却叫 order_*（规范包配置了 domain 前缀）→ warn
+
+Table order_customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+}
