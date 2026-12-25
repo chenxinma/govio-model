@@ -322,6 +322,18 @@ async function main(): Promise<void> {
   if (!backFile || !backFile.text.includes("smoke_item")) fail("切回新建工程后未读到磁盘已保存文本");
   console.log("✓ project_open 切回新建工程：成功");
 
+  // 2.10) 报告导出：说明书 12 节 + Scorecard JSON（走同一 checkProject 链）
+  c2.send({ type: "export_report", kind: "design-doc", drafts: {} });
+  const docMsg = await c2.next("report_exported") as Extract<WSServerMessage, { type: "report_exported" }>;
+  if (docMsg.kind !== "design-doc" || docMsg.model !== createdName) fail("导出说明书 kind/model 错");
+  if (!docMsg.text.includes("## 1. ") || !docMsg.text.includes("## 12. ")) fail("导出说明书缺 12 节");
+  c2.send({ type: "export_report", kind: "scorecard", drafts: {} });
+  const scMsg = await c2.next("report_exported") as Extract<WSServerMessage, { type: "report_exported" }>;
+  if (scMsg.kind !== "scorecard") fail("导出 scorecard kind 错");
+  const sc = JSON.parse(scMsg.text) as { schema?: string };
+  if (sc.schema !== "govio-scorecard/v1") fail(`导出 scorecard schema 错：${sc.schema}`);
+  console.log("✓ 报告导出：说明书 12 节 + Scorecard JSON");
+
   await c2.close();
   cleanup();
   console.log("\n✓ verify:studio 全链通过");

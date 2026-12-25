@@ -27,6 +27,9 @@ import {
 } from "./project.ts";
 import type { Project } from "./project.ts";
 import { runCheck } from "./check-bridge.ts";
+import { checkProject } from "../src/semantics/engine.ts";
+import { renderDesignDoc } from "../src/docs/design-doc.ts";
+import { evaluateScoreGate, renderScorecardJson } from "../src/scorecard/scorecard.ts";
 import { buildGovioTools } from "./tools.ts";
 import {
   archiveProjectHistory, currentSessionModel, getOrCreateSession, getSession, listAvailableModels,
@@ -372,6 +375,58 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
               });
             }
           })();
+          break;
+        }
+        case "export_report": {
+          const p = state.project;
+          if (!p) {
+            sendProjectError(ws, new ProjectError("PROJECT_NONE", "当前没有打开的工程"), "PROJECT_NONE");
+            break;
+          }
+          try {
+            const report = checkProject({
+              manifestPath: p.manifestPath,
+              manifest: p.manifest,
+              drafts: msg.drafts ?? {},
+            });
+            if (!report.ok || !report.manifest || !report.parsed?.json) {
+              const codes = [...new Set(report.findings.slice(0, 5).map((f) => f.code))].join(", ");
+              send(ws, { type: "error", message: `导出报告失败：工程存在解析/清单错误${codes ? `（${codes}）` : ""}` });
+              break;
+            }
+            if (msg.kind === "scorecard") {
+              send(ws, {
+                type: "report_exported",
+                kind: "scorecard",
+                model: report.manifest.name,
+                text: renderScorecardJson(report.scorecard),
+              });
+            } else {
+              const gate = evaluateScoreGate({
+                manifest: report.manifest,
+                findings: report.findings,
+                scorecard: report.scorecard,
+              });
+              const doc = renderDesignDoc({
+                manifest: report.manifest,
+                model: report.parsed.json,
+                sources: report.dslSources,
+                findings: report.findings,
+                rules: report.rules,
+                scorecard: report.scorecard,
+                gate,
+                checks: report.checks,
+                typeRewrites: report.typeRewrites,
+                namingPack: report.namingPack,
+              });
+              send(ws, { type: "report_exported", kind: "design-doc", model: report.manifest.name, text: doc });
+            }
+          } catch (e) {
+            send(ws, {
+              type: "error",
+              message: `导出报告失败：${e instanceof Error ? e.message : String(e)}`,
+            });
+          }
           break;
         }
         default:

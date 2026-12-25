@@ -62,6 +62,17 @@ export function TopBar() {
     send({ type: "project_open", dir });
   };
 
+  const exportReport = (kind: "design-doc" | "scorecard"): void => {
+    setMenuOpen(false);
+    if (!connected) return;
+    const drafts: Record<string, string> = {};
+    for (const p of dirty) {
+      const buf = files[p];
+      if (buf) drafts[p] = buf.text;
+    }
+    send({ type: "export_report", kind, drafts });
+  };
+
   return (
     <header className="topbar">
       <div className="topbar-project-wrap" ref={wrapRef}>
@@ -100,6 +111,22 @@ export function TopBar() {
               }}
             >
               工程设置…
+            </button>
+            <button
+              type="button"
+              className="project-menu-item"
+              role="menuitem"
+              onClick={() => exportReport("design-doc")}
+            >
+              导出说明书（Markdown）
+            </button>
+            <button
+              type="button"
+              className="project-menu-item"
+              role="menuitem"
+              onClick={() => exportReport("scorecard")}
+            >
+              导出 Scorecard（JSON）
             </button>
             <div className="project-menu-sep" />
             <div className="project-menu-head t-micro">打开工程</div>

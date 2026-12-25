@@ -36,6 +36,19 @@ export function storeModel(model: { provider: string; modelId: string }): void {
   }
 }
 
+/** 触发浏览器下载单个文本文件 */
+function downloadText(fileName: string, text: string, mime: string): void {
+  const blob = new Blob([text], { type: `${mime};charset=utf-8` });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 function dispatch(msg: WSServerMessage): void {
   const store = useStore.getState();
   switch (msg.type) {
@@ -112,6 +125,12 @@ function dispatch(msg: WSServerMessage): void {
       store.setSelectedModel({ provider: msg.provider, modelId: msg.modelId });
       storeModel({ provider: msg.provider, modelId: msg.modelId });
       break;
+    case "report_exported": {
+      const safe = msg.model.replace(/[^\w.-]+/g, "_") || "model";
+      if (msg.kind === "scorecard") downloadText(`${safe}-scorecard.json`, msg.text, "application/json");
+      else downloadText(`${safe}-design-doc.md`, msg.text, "text/markdown");
+      break;
+    }
     // 其余消息类型（thinking_delta / message_end）本期不渲染：容忍未知
     default:
       break;

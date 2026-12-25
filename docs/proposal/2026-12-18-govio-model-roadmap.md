@@ -118,10 +118,10 @@
 |---|---|---|---|---|---|---|
 | **M0 骨架护栏** | 空仓变成「能跑、能测、能证明确定性」的工程 | ✅ **已完成（2026-12-18，实测记录见 §11）**：锁 `@dbml/core@13.1.1`、A6 契约测试 27 条全绿 + 14 份 golden、双跑确定性 harness、`verify:*` 脚本链、样例工程目录与 `model.yaml` 约定、§8 文档冲突全部回改。**前端骨架（Vite/React/xyflow）与 TS 构建刻意未做**，见 §11.3 | — | `npm run verify` 全绿（catalog + a6 + determinism） | **S** | — |
 | **M1 DSL 内核** | DSL 文本 ↔ model JSON 双向可信 | ✅ **主体完成（2026-12-18，实测记录见 §12）**。已落地：`dsl/` 单/多文件 parse（**`use * from` 闭包递归收集**）、`e.diags` → findings（F1）、**§4 全量 metadata 键注册表**（含 Star/Vault 键占位，未知键 warn）、**类型归一 pass**（R1）、**PositionIndex 位置旁路（F7，缺失型检查靠它定位）**、`checks.default.yaml` 141 条 + 加载器（D30，放宽必须留痕）、三主题域样例工程。**未做**：~~prettier 规范化~~（F8 证明不可行 → O13）、ChangeSet DSL diff（G2，M3 前补）、`secret-guard`/`prompt-injection` 定点移植（G4，M3 入口） | — | 三主题域样例可 parse；metadata round-trip 无损；诊断带 `path:line:col`；~~格式化字节稳定~~ → **导出物字节稳定（`verify:determinism`，源文本规范化转 O13）**；`checks.default.yaml` 可被引擎读取并列出 141 条 —— **已全部达成（除 O13）** | **M** | M0 |
-| **M2 3NF 规则集**（主线） | **端到端竖切**：DSL → 引擎 → findings → PR 评论格式 | 规则引擎内核（三态、确定排序 severity→code→path→line、纯函数、**按 `checks.yaml` 加载**）；**Tier-0 非 PH 全量**；夹具语料库骨架 + 表驱动 runner（§5）；**默认企业规范包**（CM-003/004/007 的前缀/类型白名单/黑名单，否则无法测）；findings 导出 `path:line:code:message` | **35**：CM 9 · N3 14 · XS 7 · DQ 3 · CV 2 | 35 条各 ≥1 用例；CM/N3/XS/DQ/CV 五组各 ≥2 违例命中、正确样本零误报；A7 的 PR 评论格式 golden 绿 | **M** | M1 |
+| **M2 3NF 规则集**（主线） | **端到端竖切**：DSL → 引擎 → findings → PR 评论格式 | ✅ **已完成（2026-12-24，实测记录见 §14）**；规则引擎内核（三态、确定排序 severity→code→path→line、纯函数、**按 `checks.yaml` 加载**）；**Tier-0 非 PH 全量**；夹具语料库骨架 + 表驱动 runner（§5）；**默认企业规范包**（CM-003/004/007 的前缀/类型白名单/黑名单，否则无法测）；findings 导出 `path:line:code:message` | **35**：CM 9 · N3 14 · XS 7 · DQ 3 · CV 2 | 35 条各 ≥1 用例；CM/N3/XS/DQ/CV 五组各 ≥2 违例命中、正确样本零误报；A7 的 PR 评论格式 golden 绿（已达成） | **M** | M1 |
 | **M3 素材·覆盖·治理** | 治理价值落地（V1/V4） | `templates/`（T1–T4 JSON Schema、导入即校验、脏数据定位行列、ID 唯一性、多值分隔）；`coverage/`（**业务过程 × 实体/表矩阵**、四率、需求追溯、孤儿检测）；`governance/`（**domain 级继承** R14、CDE/分级/保留期、证据包三件套目录）；CODEOWNERS 由 T4 生成。**GL-006/009、GV-006/007 在本里程碑就实现**，按 D28 先用 stub adapter + 降 `unknown`，M7 接上真数据后自然生效 | **30**：GL 11 · GV 15 · CV 4 | **A8 绿**（四份脏样本各报出且定位行列；干净样本四率可算且数值正确）；GL/GV/CV 三组各 ≥2 违例 | **M** | M2 |
 | **M4 lowering + 五方言 DDL** | 物理产出（V2） | `lowering/`：**3NF 语义构件 → 物理表/列/约束**；`ddl/`：pg/mysql/oracle 走 DBML 原生，**duckdb 与 trino 走 emit-from-model（D25）**，共用降级 emitter 骨架；trino 逻辑约束清单（PK/FK/UNIQUE/ENUM 不丢，转说明书章节）；**不出 `WITH`（D32）**；**内存 DuckDB 自检进 CI（D34）** | **8**：PH 全组 | **A2 绿**（duckdb DDL 在内存 DuckDB 零报错；trino golden + 黑名单断言：无 PK/FK/ENUM/INDEX/nextval） | **M** | M2 |
-| **M5 说明书·门槛·Scorecard** | **一期主产物**（D12） | `docs/`：12 节渲染（Markdown 先行 → 自包含 HTML + Mermaid；第 2 节矩阵降维、**第 7 节占位**）；`scorecard/`：自动 7 类打分（3NF 侧码组）+ 人判 3 类（一期只记「未裁决」= SC-003 info）、分数持久化、**`pilot-log.jsonl` 追加**（为二期定阈值攒分布）；门槛：error>0 挡 `approved`、「仅参考」模式 + 留痕（SC-004）；unknown 汇总 → 人工确认清单 | **5**：SC 全组 | **A1 绿**（12 节齐 + 双跑字节一致）、**A9 绿**、**A10 绿** | **M** | M3 |
+| **M5 说明书·门槛·Scorecard** | **一期主产物**（D12） | ✅ **已完成（2026-12-24，实测记录见 §15）**；`docs/`：12 节渲染（Markdown 先行 → 自包含 HTML + Mermaid；第 2 节矩阵降维、**第 7 节占位**）；`scorecard/`：自动 7 类打分（3NF 侧码组）+ 人判 3 类（一期只记「未裁决」= SC-003 info）、分数持久化、**`pilot-log.jsonl` 追加**（为二期定阈值攒分布）；门槛：error>0 挡 `approved`、「仅参考」模式 + 留痕（SC-004）；unknown 汇总 → 人工确认清单 | **5**：SC 全组 | **A1 绿**（12 节齐 + 双跑字节一致）、**A9 绿**、**A10 绿**（已达成，自包含 HTML 留待后续） | **M** | M3 |
 | **M6 逆向 + 画布 + Agent** | 把既成事实变成可讨论的文本（I3） | 逆向流水线（`observe info/load/explore` + `query` → 拼 CREATE TABLE → `importer.import()` → 类型归一 → 证据回填 → **提议区**；一期目标为**贴源 3NF**）；画布：**只读渲染 + 双向定位（D26）**、概念/逻辑/物理/主题域四视图、分层 + 分组折叠布局、矩阵视图；首启向导（模型来源 + 范式档位 + 素材导入）；`skills/govio-model`（DSL 书写规范、metadata 继承约定、**diags 回喂的校验-修正循环**、无证据不建构件 R9）；会话持久化 / bundle / 只读分享（定点移植） | **6**：RV 全组（除 RV-007） | **A3 绿**（`observe info` → 画布出节点、FK 基数 unknown、evidence 可见）、**A5 绿** | **L** | M2（只读渲染可在 M1 后先起） |
 | **M7 TDS 只读集成**（旁路） | I4 前半：缺口 + drift | `tds/`：**`tds-source.yaml` 标准结构 + SQL 取数配置（D33）** → 结构自检 → 经 govio-cli 只读拉取 → **统一中间结构** → 规则草案**文件**导出器 + 缺口/drift 比对器；**CSV adapter** 映射到同一标准结构（R18 降级）；说明书第 10 节带合格率与未关闭工单数；T2 从 TDS 自动预填；**只读，工具层禁 DML/DDL** | **9**：DQ 8（002/003/005–010）· XS 1（003） | DQ 组 ≥2 违例（对真库或 stub）；drift 清单可出；**直连不可用 → CSV 路走通，其余交付不受影响** | **M** | M1 + 外部（账号/网络） |
 | **一期出口** | — | `verify:a1 … verify:a10` 全绿（按 §1.3 修订判据） | 93 | **不含试点（D31）** | — | M2–M7 |
@@ -532,3 +532,65 @@ scripts/verify-determinism.ts  # A1 判据的一半（已改为闭包感知，�
 | H2 | N3 14 / XS 7 / DQ 3 / CV 2（M2 剩余 26 条） | ❌ 未开工。引擎与注册表已就绪，属「同形状重复」 |
 | H3 | `checks.yaml` 工程级覆盖的**端到端**验证 | ⚠️ 加载器有 23 条单测，但「manifest.checks 指向覆盖文件 → 引擎按覆盖后的 severity 跑」这条链尚未测 |
 | H4 | G2 ChangeSet（DSL diff） | ❌ 未写（GV-013 判据依赖它，M3 前要有） |
+
+---
+
+## 14. M2 完成实测记录（2026-12-24，35 条规则 + 夹具 + PR 格式）
+
+### 14.1 出口判据达成情况
+
+| 判据 | 结果 | 证据 |
+|---|---|---|
+| 35 条规则全部实现（CM 9 · N3 14 · XS 7 · DQ 3 · CV 2） | ✅ | `src/semantics/rules/{cm,n3,xs,dq,cv}.ts` + `rules/model-index.ts`；severity/enabled/params 全部读 `checks.default.yaml` |
+| 每条规则 ≥1 用例（夹具目录名 = 码号） | ✅ | `tests/fixtures/**` 35 组共 70 份 DBML + `CM-009/pack.yaml` |
+| 五组各 ≥2 违例命中、正确样本零误报 | ✅ | `tests/semantics/fixtures.test.ts` 43 条断言（bad 必中、good 零误报、缺夹具失败、双跑一致） |
+| A7 PR 评论格式 golden 绿 | ✅ | `src/semantics/report-format.ts` + `tests/semantics/golden/pr-comments.txt`（`path:line:code:message`） |
+| verify 链接入 | ✅ | 新增 `verify:fixtures` 接入 `npm run verify`；`verify:catalog` 报告夹具覆盖 35/93（其余 58 条属 M3/M7 未实现，仅报告不阻塞） |
+| 合并后全量门禁 | ✅ | 与 M5 合并后 `npm test` 287 通过，`npm run verify` exit 0 |
+
+### 14.2 实测契约事实（已钉进代码与夹具）
+
+- **复合 PK 不在 `field.pk` 上**：DBML 复合主键落在 `table.indexes: [{pk: true, columns: [...]}]`，只看 `field.pk` 会把复合键表判成无声明键；`model-index.ts` 统一读取两者，N3-002/N3-012 夹具反向钉住。
+- **N3-005 防御性口径**：`@dbml/core` 会在解析期直接拒绝不存在的 FK 目标（DSL-4000），该规则实际抓「解析通过但按 schema+裸名无法唯一解析」（同名表跨 schema）。
+- **未声明 dependencies 的降级**：N3-002/003/010/013 在表有 ≥ `min_non_key_attributes`（默认 3）个非键属性且未声明 dependencies 时记 `unknown`，缺口由 N3-014 统一报一条（D28：一缺口不刷四条）。
+
+### 14.3 口径约定与未完成项（诚实记账）
+
+| # | 项 | 说明 |
+|---|---|---|
+| H1 | N3-004（多值列） | 列内容不可见，判据用可配置名单 `params.multivalue_name_patterns`（默认匹配 tags/list/items/csv/multi_*/..._ids 等）；企业不接受需扩 metadata 键或调名单 |
+| H2 | CV-009（空主题域） | DBML 无「主题域」原语：表级 `domain` 由有表定义，故空主题域只能由 `TableGroup` 声明但 0 表来表达 |
+| H3 | DQ-011（阈值不可测） | 用可配置名单 `params.vague_threshold_terms`（少量/部分/大约/左右/…）匹配 `dq_rules.threshold` 文本，不做同义词猜测 |
+| H4 | XS-005/006/007 | 仅当上下游表同处一个工程时可比对；跨工程映射（XS-010 二期）落地后需扩展解析 |
+| H5 | models/sample | 保留故意植入的 N3-003 违例作演示语料，`gate.pass = false` 属预期（owner 2026-12-24 确认保持现状） |
+| H6 | 未实现规则 | M3/M7 的 24 条 enabled 规则如实留在 `unimplemented`；进度断言：35 实现 + 5 SC 后置 + 29 skip + 24 未实现 = 93 |
+
+---
+
+## 15. M5 完成实测记录（2026-12-24，说明书 + Scorecard + 门槛）
+
+### 15.1 出口判据达成情况
+
+| 判据 | 结果 | 证据 |
+|---|---|---|
+| A1：说明书 12 节齐 + 双跑字节一致 | ✅ | `src/docs/design-doc.ts`（`DOC_SECTIONS` 12 节，第 2 节降维为业务过程 × 实体/表，第 7 节 Star 占位）；`scripts/verify-docs.ts` 对 `models/` 下工程逐节校验并连续渲染两次 byte diff 为空 |
+| A9：门槛 | ✅ | `src/scorecard/scorecard.ts` `evaluateScoreGate`：`error > 0` 阻止 approved 并列阻塞清单；`only reference` 模式不阻塞但出 `SC-004` info 留痕；`error = 0` 且 unknown 存在时不阻塞 |
+| A10：Scorecard | ✅ | 自动 7 类按 check state 规则级打分（不按 finding 条数加权；`unknown`/未实现不进分母，`judged = 0` → `null` 未计分而非 0）；人判 3 类一期 = 未裁决（`SC-003` info）；固定键序 JSON 双跑一致、无时间戳 |
+| SC 组 5 条 | ✅ | `src/scorecard/sc.ts` 作为 Scorecard 后置一遍接入检查链（needs 分层不变；SC-001/002 一期停用 = consistent；SC-005 有基线下降 → warn conflict 不阻塞） |
+| pilot-log | ✅ | `pilotLogLine` / `appendPilotLog`：一行一条固定字段序 JSON、无时间戳、不污染仓库（测试用临时路径） |
+| unknown 人工确认清单 | ✅ | `manualChecklist`：unknown findings + 缺输入 skip + 人判 3 类 + 二期延后整组；固定排序 kind → code → path → line |
+| verify 链接入 | ✅ | `verify:docs`、`verify:scorecard` 接入 `npm run verify`；与 M2 合并后全量 verify exit 0，npm test 287 通过 |
+
+### 15.2 与 M2 合并后的口径对齐（重要）
+
+- M5 开发分支只合入了 CM 9 条；合入 M2 后 N3/XS/DQ/CV 已实现，Scorecard 对应类别从 `null` 变为实际计分（例如 `models/sample` 的 Correctness 89、Structure 88、Standards 100，总分 80，gate 因故意植入的 N3-003 而阻塞）。
+- 合并时修正了 5 处按“只有 CM”假设写的测试断言（scorecard/engine 测试），未改产品逻辑：未实现规则进 `notScored` 而非算 0 分；SC 5 条按后置规则计入 enabled 对账。
+
+### 15.3 未完成项（诚实记账）
+
+| # | 项 | 状态 |
+|---|---|---|
+| H1 | 自包含 HTML + Mermaid 说明书 | ❌ 本期只出 Markdown（roadmap 写「Markdown 先行 → 自包含 HTML + Mermaid」；HTML 留待后续） |
+| H2 | Studio 报告导出 | ✅ 2026-12-24 补：TopBar 工程菜单「导出说明书（Markdown）/ 导出 Scorecard（JSON）」，经 ws `export_report` 用当前 drafts 走同一 `checkProject` 链生成并下载；smoke 增加断言 |
+| H3 | 阈值启用与 SC-001/002 | 留二期（D17）：一期只出分不阻塞，thresholds.enabled = false |
+| H4 | pilot-log 阈值分布样本 | 一期只提供追加机制与格式；真实试点数据随二期积累 |

@@ -135,6 +135,7 @@ export type WSClientMessage =
   | { type: "clear" }
   | { type: "get_available_models" }
   | { type: "set_model"; provider: string; modelId: string }
+  | { type: "export_report"; kind: "design-doc" | "scorecard"; drafts?: Record<string, string> }
   | { type: "project_list" }
   | { type: "project_create"; name: string; entry: string; source: NewProjectSource }
   | { type: "project_open"; dir: string };
@@ -172,4 +173,5 @@ export type WSServerMessage =
   | { type: "chat_status"; status: "idle" | "running" | "error"; message?: string }
   | { type: "chat_cleared" }
   | { type: "available_models"; models: WSModelOption[]; current?: { provider: string; modelId: string } }
-  | { type: "model_set"; provider: string; modelId: string };
+  | { type: "model_set"; provider: string; modelId: string }
+  | { type: "report_exported"; kind: "design-doc" | "scorecard"; model: string; text: string };
