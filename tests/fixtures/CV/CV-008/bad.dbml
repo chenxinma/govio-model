@@ -1,0 +1,11 @@
+// CV-008（bad）：T3 指标点名的维度 vendor 在模型里不存在 → warn
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  owner: "张三",
+  steward: "李四",
+  business_process: "P_CUSTOMER_CREATE"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+}

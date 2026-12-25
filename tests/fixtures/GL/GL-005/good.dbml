@@ -1,0 +1,10 @@
+// GL-005（good）：两个术语定义口径明确不同 → 本码零命中
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+  order_amount decimal(18,2) [definition: "客户下单金额的累计总和", term_id: "T_ORDER_AMT_A"]
+  refund_amount decimal(18,2) [definition: "已退款金额（退款单口径，不含手续费）", term_id: "T_REFUND_AMT"]
+}

@@ -1,0 +1,18 @@
+// GL-005（bad）：两个 term_id 的定义高度重合 → info/unknown（Agent 草案 + 人裁决，auto:false）
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+  order_amount decimal(18,2) [definition: "客户下单金额的累计总和，按自然日汇总，含税", term_id: "T_ORDER_AMT_A"]
+}
+
+Table customer_kpi [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "KPI 主键", term_id: "T_KPI_ID"]
+  order_amount decimal(18,2) [definition: "客户下单金额的累计总和，按自然日汇总，不含税", term_id: "T_ORDER_AMT_B"]
+}

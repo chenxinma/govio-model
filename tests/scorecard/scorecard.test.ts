@@ -31,7 +31,16 @@ function tempProject(dbml: string, extraYaml = ""): { manifestPath: string; dir:
   return { manifestPath, dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
-const CLEAN = 'Table orders {\n  id int [pk, definition: "主键"]\n  amount decimal(18,2) [definition: "金额"]\n}\n';
+const CLEAN = [
+  "Table orders [",
+  '  owner: "张三",',
+  '  steward: "李四",',
+  '  system_of_record: "oms_prod.public.orders"',
+  "] {",
+  '  id int [pk, definition: "主键", term_id: "T_ORDER_ID"]',
+  '  amount decimal(18,2) [definition: "金额", term_id: "T_ORDER_AMT", unit: "CNY"]',
+  "}",
+].join("\n");
 const DIRTY = 'Table tmp_bak1 {\n  id int [pk]\n}\n'; // CM-004 黑名单 + CM-006 缺定义
 
 describe("自动 7 类 + 人判 3 类（Hoberman 口径）", () => {
@@ -58,10 +67,11 @@ describe("自动 7 类 + 人判 3 类（Hoberman 口径）", () => {
     // M2 落地后 N3 已计分（sample 含故意植入的 N3-003 → 低于 100）
     const correctness = clean.scorecard.categories.find((c) => c.category === "Correctness")!;
     assert.ok(correctness.score !== null && correctness.score < 100, `N3 已实现应计分，实际 ${correctness.score}`);
-    // 未实现/缺输入的规则进 notScored（不攒分母、不算 0 分）：Completeness 里 GV/GL 未实现、CV 已实现
+    // unknown 的来源：需素材/TDS/图谱的规则（D28）与延后到二期的条目都在 notScored
     const completeness = clean.scorecard.categories.find((c) => c.category === "Completeness")!;
-    assert.ok(completeness.notScored.includes("GL-002"), "GL-002 未实现应进 notScored");
-    assert.ok(completeness.notScored.includes("GV-001"), "GV-001 未实现应进 notScored");
+    assert.ok(completeness.notScored.includes("GV-007"), "GV-007 需图谱输入，应进 notScored");
+    assert.ok(completeness.notScored.includes("CV-009"), "CV-009 按 D36 不做（enabled 但未实现），应进 notScored");
+    assert.ok(!completeness.notScored.includes("GV-001"), "GV-001 已实现（Tier-0），应计分");
     assert.ok(completeness.score !== null, "有已实现规则（CV）时该计分");
     const scored = clean.scorecard.categories.filter((c) => c.score !== null).map((c) => c.score!);
     const avg = Math.round(scored.reduce((a, b) => a + b, 0) / scored.length);

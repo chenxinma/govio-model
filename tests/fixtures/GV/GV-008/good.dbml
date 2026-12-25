@@ -1,0 +1,15 @@
+// GV-008（good）：敏感列已分级 → 本码零命中
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  owner: "张三",
+  steward: "李四",
+  custodian: "DBA 组",
+  system_of_record: "crm_prod.public.customer",
+  retention: "保留 5 年",
+  update_frequency: "实时"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+  phone varchar(20) [definition: "客户手机号", sensitivity: "个人信息", masking: "保留前 3 后 4", retention: "脱敏后保留 5 年"]
+}

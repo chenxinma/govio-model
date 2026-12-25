@@ -1,0 +1,9 @@
+// 已发布基线（GV-013 的 ChangeSet 来源）
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  lifecycle_state: "published"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+}

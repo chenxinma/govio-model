@@ -1,0 +1,12 @@
+{
+  "fetched_at": "2026-12-20T00:00:00Z",
+  "aliases": [
+    {
+      "term_id": "T_CUST_CODE",
+      "aliases": [
+        "客户号",
+        "客户编号"
+      ]
+    }
+  ]
+}

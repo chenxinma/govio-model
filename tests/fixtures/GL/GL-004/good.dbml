@@ -1,0 +1,18 @@
+// GL-004（good）：同一 term_id 的定义唯一 → 本码零命中
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+  code varchar(32) [not null, definition: "客户编码：全局唯一", term_id: "T_CUST_CODE"]
+}
+
+Table customer_archive [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "归档主键", term_id: "T_ARCHIVE_ID"]
+  code varchar(32) [not null, definition: "客户编码：全局唯一", term_id: "T_CUST_CODE"]
+}

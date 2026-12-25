@@ -98,17 +98,22 @@ describe("规范包加载（CM-003/004/007/009 的判据来源）", () => {
 });
 
 describe("注册表与码表对齐（D24/D30）", () => {
-  it("已实现规则 = 30 条（CM 9 · N3 13 · XS 7 · CV 1；N3-004/CV-009/DQ 按 owner 裁决不做），且码号都在产品码表里", () => {
-    assert.deepEqual(implementedCodes(), [
-      "CM-001", "CM-002", "CM-003", "CM-004", "CM-005", "CM-006", "CM-007", "CM-008", "CM-009",
-      "CV-004",
-      "N3-001", "N3-002", "N3-003", "N3-005", "N3-006", "N3-007",
-      "N3-008", "N3-009", "N3-010", "N3-011", "N3-012", "N3-013", "N3-014",
-      "XS-001", "XS-004", "XS-005", "XS-006", "XS-007", "XS-008", "XS-009",
-    ]);
+  it("已实现规则 = 60 条（M2 30 + M3 30；N3-004/CV-009/DQ 按 owner 裁决不做），且码号都在产品码表里", () => {
+    const codes = implementedCodes();
+    assert.equal(codes.length, 60, `已实现 ${codes.length} 条`);
+    const byGroup = (g: string) => codes.filter((c) => c.startsWith(`${g}-`));
+    assert.equal(byGroup("CM").length, 9);
+    assert.equal(byGroup("N3").length, 13);
+    assert.equal(byGroup("XS").length, 7);
+    assert.equal(byGroup("GL").length, 11);
+    assert.equal(byGroup("GV").length, 15);
+    assert.equal(byGroup("CV").length, 5);
+    assert.equal(byGroup("DQ").length, 0);
+    assert.ok(!codes.includes("N3-004"), "N3-004 按 D35 放弃");
+    assert.ok(!codes.includes("CV-009"), "CV-009 按 D36 不做");
     const { checks } = loadDefaultChecks();
     const known = new Set(checks.map((c) => c.code));
-    for (const code of implementedCodes()) assert.ok(known.has(code), `${code} 不在码表里（码号权威在清单）`);
+    for (const code of codes) assert.ok(known.has(code), `${code} 不在码表里（码号权威在清单）`);
   });
 
   it("注册表无重复码号；scope 都合法", () => {
@@ -118,13 +123,14 @@ describe("注册表与码表对齐（D24/D30）", () => {
     assert.throws(() => buildRegistry([...ALL_RULES, ALL_RULES[0]!]), /重复注册/);
   });
 
-  it("每条已实现规则在码表里都是 phase 1、enabled、且 needs=[dsl]（Tier-0）", () => {
+  it("每条已实现规则在码表里都是 phase 1 + enabled（needs 可含素材/外部输入，缺时降 unknown）", () => {
     const { checks } = loadDefaultChecks();
     for (const code of implementedCodes()) {
       const c = checks.find((x) => x.code === code)!;
       assert.equal(c.phase, 1, `${code} 应是 phase 1`);
       assert.equal(c.enabled, true, `${code} 应 enabled`);
-      assert.deepEqual(c.needs, ["dsl"], `${code} 应是 Tier-0，才能在编辑时防抖跑`);
+      assert.ok(c.needs.length > 0 && c.needs.every((n) => ["dsl", "materials", "tds", "graph", "human"].includes(n)),
+        `${code} 的 needs 超出 M3 输入面：${c.needs.join("+")}`);
     }
   });
 });
@@ -155,29 +161,33 @@ describe("样例工程：三主题域（M1 演示语料，含故意植入的 N3 
     assert.ok(cm5.some((f) => /term_id/.test(f.message) && /消歧/.test(f.message)));
   });
 
-  it("30 条已实现规则全部执行（既没被 skip 也没落在 unimplemented）", () => {
+  it("60 条已实现规则都有判定状态（需要素材/TDS 的按 D28 skip 并降 unknown）", () => {
     for (const code of implementedCodes()) {
       assert.ok(!r.rules.unimplemented.includes(code), `${code} 不该在 unimplemented 里`);
       assert.ok(code in r.rules.states, `${code} 应有判定状态`);
-      assert.ok(!r.rules.skipped.some((s) => s.code === code), `${code} 只需 dsl，不该被 skip`);
+      const skipped = r.rules.skipped.some((s) => s.code === code);
+      if (skipped) assert.equal(r.rules.states[code], "unknown", `${code} 被 skip 时必须降 unknown`);
     }
   });
 
-  it("未实现的规则如实登记在 unimplemented（M2 之后的进度看板，不是漏跑）", () => {
-    assert.ok(r.rules.unimplemented.includes("GV-001"), "GV 组（M3）尚未实现");
-    assert.ok(r.rules.unimplemented.includes("N3-004"), "N3-004 按 owner 裁决不做");
-    assert.ok(r.rules.unimplemented.includes("DQ-001"), "DQ 组按 owner 裁决不做检查规则");
-    // 账要平：enabled = 已实现 + SC 后置五条 + 缺输入被 skip + 尚未实现（不重不漏）
+  it("未实现的规则如实登记在 unimplemented（M3 之后的进度看板，不是漏跑）", () => {
+    assert.deepEqual(r.rules.unimplemented, [
+      "CV-009", "DQ-001", "DQ-004", "DQ-011", "N3-004",
+      "PH-001", "PH-002", "PH-005", "PH-006", "PH-007", "PH-008",
+    ]);
+    // 账要平（不重不漏）：enabled = 已实现 + SC 后置五条 + 缺输入 skip + 尚未实现
     const enabled = r.checks.filter((c) => c.enabled).length;
     assert.equal(enabled, 93);
+    const implRan = implementedCodes().filter((c) => !r.rules.skipped.some((s) => s.code === c)).length;
     assert.equal(
-      implementedCodes().length + SC_POST_CODES.length + r.rules.skipped.length + r.rules.unimplemented.length,
+      implRan + SC_POST_CODES.length + r.rules.skipped.length + r.rules.unimplemented.length,
       enabled,
-      `已实现 ${implementedCodes().length} + SC ${SC_POST_CODES.length} + skip ${r.rules.skipped.length} + 未实现 ${r.rules.unimplemented.length} 应等于 enabled ${enabled}`
+      `已跑 ${implRan} + SC ${SC_POST_CODES.length} + skip ${r.rules.skipped.length} + 未实现 ${r.rules.unimplemented.length} 应等于 enabled ${enabled}`
     );
     assert.deepEqual(r.rules.unimplemented.filter((c) => implementedCodes().includes(c)), [], "已实现的规则不该在 unimplemented 里");
     // needs 超出 [dsl] 的规则应进 skipped 而不是 unimplemented
     assert.ok(r.rules.skipped.some((s) => s.code === "GV-007"), "需外部输入的规则应被 skip");
+    assert.ok(r.rules.skipped.some((s) => s.code === "CV-001" && s.missing.includes("materials")), "需素材的 CV 规则应被 skip");
   });
 
   it("findings 全局有序（severity → code → path → line → column）", () => {

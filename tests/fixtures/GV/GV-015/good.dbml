@@ -1,0 +1,8 @@
+// GV-015（good）：domain 归属在 T4 声明一次，表级靠继承 → 本码零命中
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+}

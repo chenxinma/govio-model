@@ -167,11 +167,17 @@ if (!fs.existsSync(YAML)) {
   // 里程碑分区合计 = 93（M2 35 + M3 30 + M4 8 + M5 5 + M6 6 + M7 9）
   ok(35 + 30 + 8 + 5 + 6 + 9 === 93, "里程碑承接检查数合计 = 93");
 
-  // 夹具覆盖（A4）：M2 前为 0，只报告不失败；--strict-fixtures 时升为失败
+  // 夹具覆盖（A4）：M3 后口径 = M2 30 + M3 30 = 60/93；
+  // 其余 33 条 = 未实现/放弃登记 11（N3-004·CV-009 放弃 + DQ 4 登记 + PH 6）+ 外部输入未实现 17（DQ 7 · RV 6 · PH 2 · 其余）+ SC 后置 5
   const enabled = entries.filter((e) => String(e.phase) === "1");
   const withFixture = enabled.filter((e) => fs.existsSync(e.code ? `tests/fixtures/${e.group}/${e.code}` : ""));
   const strict = process.argv.includes("--strict-fixtures");
-  console.log(`       夹具覆盖：${withFixture.length}/${enabled.length} 条 enabled 规则已有夹具目录` + (strict ? "" : "（M2 起逐条补，当前不阻塞）"));
+  const coverage = `${withFixture.length}/${enabled.length}`;
+  console.log(`       夹具覆盖：${coverage} 条 enabled 规则已有夹具目录（M2 30 + M3 30；其余为未实现/DQ 另行统计/放弃/SC 后置）`);
+  ok(withFixture.length === 60, `夹具覆盖应为 60/93（M2 30 + M3 30），实际 ${coverage}`);
+  const fixtureCodes = withFixture.map((e) => e.code);
+  const missing = enabled.map((e) => e.code).filter((c) => !fixtureCodes.includes(c)).sort();
+  ok(missing.length === 33, `未建夹具的 33 条 = 未实现/放弃/DQ/SC 后置，实际 ${missing.length}：${missing.join(",")}`);
   if (strict) ok(withFixture.length === enabled.length, "strict: enabled 规则逐条有夹具");
 }
 

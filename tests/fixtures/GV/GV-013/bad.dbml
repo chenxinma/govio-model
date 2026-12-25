@@ -1,0 +1,10 @@
+// GV-013（bad）：published 之后有结构变更但无 change_set → error
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  lifecycle_state: "published"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+  code varchar(32) [not null, definition: "客户编码：全局唯一", term_id: "T_CUST_CODE"]
+}

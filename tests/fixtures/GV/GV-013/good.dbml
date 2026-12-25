@@ -1,0 +1,11 @@
+// GV-013（good）：published 后变更带了变更单 → 本码零命中
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  lifecycle_state: "published",
+  change_set: "CHG-2026-001"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+  code varchar(32) [not null, definition: "客户编码：全局唯一", term_id: "T_CUST_CODE"]
+}

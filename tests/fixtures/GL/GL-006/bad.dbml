@@ -1,0 +1,9 @@
+// GL-006（bad）：模型定义与 TDS 标准不一致 → error（以 TDS 为权威源，标 drift）
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+  code varchar(32) [not null, definition: "客户编号（业务习惯叫法）", term_id: "T_CUST_CODE", standard: "STD_CUST_CODE"]
+}

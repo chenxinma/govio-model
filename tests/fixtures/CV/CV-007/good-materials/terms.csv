@@ -1,0 +1,2 @@
+term_id,name,definition,synonyms,steward,status,source_standard
+T_CUST_ID,客户主键,客户的唯一标识,,李四,active,

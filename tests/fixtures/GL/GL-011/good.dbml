@@ -1,0 +1,9 @@
+// GL-011（good）：定义可验证（无模糊措辞）→ 本码零命中
+Table orders [
+  layer: "source",
+  kind: "entity",
+  domain: "order"
+] {
+  id bigint [pk, definition: "订单主键", term_id: "T_ORDER_ID"]
+  delivered_at timestamp [definition: "签收时间（承运商回传，精确到秒）", term_id: "T_DELIVERED_AT"]
+}

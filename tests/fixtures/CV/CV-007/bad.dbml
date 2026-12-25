@@ -1,0 +1,11 @@
+// CV-007（bad）：只导入了 T1，缺 T3/T4 → unknown（不阻塞，列清单）
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  owner: "张三",
+  steward: "李四",
+  business_process: "P_CUSTOMER_CREATE"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+}

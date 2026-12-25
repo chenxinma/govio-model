@@ -1,0 +1,14 @@
+{
+  "fetched_at": "2026-12-20T00:00:00Z",
+  "standards": [
+    {
+      "standard_id": "STD_ORDER_STATUS",
+      "allowed_values": [
+        "closed",
+        "new",
+        "paid",
+        "shipped"
+      ]
+    }
+  ]
+}

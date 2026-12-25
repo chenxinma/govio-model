@@ -25,8 +25,10 @@ import type { CheckDef, Needs } from "./checks.ts";
 import { loadNamingPack } from "./naming-pack.ts";
 import type { NamingPack } from "./naming-pack.ts";
 import { evaluateGate, runRules } from "./rule.ts";
-import type { EngineReport, GateVerdict, Materials, RuleInput, TdsSnapshot } from "./rule.ts";
+import type { EngineReport, GateVerdict, Materials, RuleInput, TdsSnapshot, GraphSnapshot } from "./rule.ts";
 import { ALL_RULES, buildRegistry } from "./rules/index.ts";
+import { runGvPost } from "./rules/gv.ts";
+import type { ChangeSet } from "../dsl/change-set.ts";
 import { buildScorecard, emptyScorecard } from "../scorecard/scorecard.ts";
 import type { Scorecard } from "../scorecard/scorecard.ts";
 import { runScChecks } from "../scorecard/sc.ts";
@@ -46,7 +48,10 @@ export interface CheckProjectOptions {
   materials?: Materials;
   /** 注入 TDS 快照（Tier-2）；缺省 = 相关规则降 unknown */
   tds?: TdsSnapshot;
-  graph?: RuleInput["graph"];
+  /** 注入图谱快照（Tier-2）；缺省 = 相关规则降 unknown */
+  graph?: GraphSnapshot;
+  /** G2 的 DSL diff（GV-013）；缺省 = 无基线 → 降 unknown */
+  changeSet?: ChangeSet;
   /** 规范包路径；缺省用 manifest.naming_pack，再缺省用内置默认包 */
   namingPackPath?: string;
   /** 工程级规则覆盖文件；缺省用 manifest.checks.file */
@@ -147,11 +152,26 @@ export function checkProject(opts: CheckProjectOptions): ProjectReport {
     ...(opts.materials ? { materials: opts.materials } : {}),
     ...(opts.tds ? { tds: opts.tds } : {}),
     ...(opts.graph ? { graph: opts.graph } : {}),
+    ...(opts.changeSet ? { changeSet: opts.changeSet } : {}),
   };
   const report = runRules(buildRegistry(ALL_RULES), checksLoaded.checks, input, {
     ...(opts.available ? { available: opts.available } : {}),
   });
   findings.push(...report.findings);
+
+  // 7b) GV-012 后置一遍（判据是「本轮 error findings」—— 同 SC 组，避免自指）
+  const gvPost = runGvPost({
+    manifest,
+    manifestPath: opts.manifestPath,
+    checks: checksLoaded.checks,
+    findings,
+    tables: (parsed.json.schemas ?? []).flatMap((s) => s.tables ?? []),
+    entryPath: manifest.inputs.entry,
+  });
+  findings.push(...gvPost.findings);
+  for (const [code, state] of Object.entries(gvPost.states)) report.states[code] = state;
+  report.unimplemented = report.unimplemented.filter((c) => !gvPost.states[c]);
+  report.skipped = report.skipped.filter((s) => gvPost.states[s.code] === undefined);
 
   // 8) Scorecard（M5）：自动 7 类按 check state 打分，人判 3 类记未裁决（A10）。
   //    先算一次供 SC 组使用（SC 只看分数与门槛，不含自己产出的留痕，避免自指）。

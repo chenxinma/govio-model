@@ -109,7 +109,9 @@ try {
   blocked.cleanup();
 }
 
-const fixed = tempProject(FIXED);
+// M3 起 error 级有了治理侧判据（GV-001/002/005 + GV-015）：修完的场景必须同时补齐归属，
+// 否则「修完仍阻塞」是模型真的不合规，而不是脚本写错。
+const fixed = tempProject(FIXED, "owner: 张三\nsteward: 李四\nsystem_of_record: crm_prod");
 try {
   const r = checkProject({ manifestPath: fixed.manifestPath });
   ok(r.findings.every((f) => f.severity !== "error"), "修完（两侧挂 term_id）后无 error");

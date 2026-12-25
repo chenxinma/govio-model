@@ -1,0 +1,9 @@
+// GL-009（bad）：允许值与 TDS 标准的码值定义不同 → error
+Table orders [
+  layer: "source",
+  kind: "entity",
+  domain: "order"
+] {
+  id bigint [pk, definition: "订单主键", term_id: "T_ORDER_ID"]
+  order_status varchar(20) [not null, definition: "订单状态", code_set: "STD_ORDER_STATUS", allowed_values: "new,paid,closed"]
+}

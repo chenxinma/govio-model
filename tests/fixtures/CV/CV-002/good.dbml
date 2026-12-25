@@ -1,0 +1,12 @@
+// CV-002（good）：需求已落到表上 → 本码零命中
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  owner: "张三",
+  steward: "李四",
+  business_process: "P_CUSTOMER_CREATE",
+  requirement_refs: "[\"REQ-2026-031\"]"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+}

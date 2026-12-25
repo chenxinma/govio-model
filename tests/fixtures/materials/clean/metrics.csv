@@ -1,0 +1,4 @@
+metric_code,name,process_id,formula,dimensions,grain,additivity,owner
+M_CUST_CNT,客户数,P_CUSTOMER_CREATE,count(*),customer,日,additive,张三
+M_ORDER_CNT,订单数,P_ORDER_CREATE,count(*),"customer,orders",日,additive,李四
+M_REFUND_AMT,退款金额,P_REFUND,sum(amount),orders,日,additive,李四

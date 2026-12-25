@@ -1,0 +1,43 @@
+// A8 干净样本：三表 3NF 贴源模型 + 四份素材齐全 → 四率可算且数值确定
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  business_process: "P_CUSTOMER_CREATE",
+  system_of_record: "crm_prod.public.customer",
+  retention: "保留 5 年",
+  update_frequency: "实时"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+  name varchar(200) [not null, definition: "客户名称", term_id: "T_CUST_NAME"]
+}
+
+Table orders [
+  layer: "source",
+  kind: "entity",
+  domain: "order",
+  business_process: "P_ORDER_CREATE",
+  owner: "李四",
+  steward: "王五",
+  system_of_record: "oms_prod.public.orders",
+  retention: "保留 7 年",
+  update_frequency: "实时"
+] {
+  id bigint [pk, definition: "订单主键", term_id: "T_ORDER_ID"]
+  order_no varchar(32) [not null, unique, definition: "订单号：对外唯一凭证号", term_id: "T_ORDER_NO"]
+}
+
+Table order_line [
+  layer: "source",
+  kind: "entity",
+  domain: "order",
+  business_process: "P_ORDER_CREATE",
+  system_of_record: "oms_prod.public.order_line",
+  retention: "保留 7 年",
+  update_frequency: "实时"
+] {
+  id bigint [pk, definition: "明细主键"]
+  order_id bigint [not null, definition: "所属订单"]
+}
+
+Ref: orders.id < order_line.order_id

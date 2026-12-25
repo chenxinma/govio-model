@@ -631,3 +631,70 @@ scripts/verify-determinism.ts  # A1 判据的一半（已改为闭包感知，�
 | metadata 关联（`dq_rules` 等） | ✅ 保留登记与 schema 校验（`src/dsl/metadata.ts`） |
 | 质量覆盖统计模块 | ⏸ 待 M7 与 `tds-source.yaml` 标准结构一起实现（独立统计产物，不进检查链） |
 | 基线对账 | 登记 enabled 93 = 80 生效设计约束 + 11 DQ（另行统计）+ 2 放弃（N3-004、CV-009） |
+
+---
+
+## 17. M3 完成实测记录（2026-12-24，素材·覆盖·治理 30 条 + 两个前置件）
+
+### 17.1 出口判据达成情况
+
+| 判据 | 结果 | 证据 |
+|---|---|---|
+| A8：四份脏样本各报出并**定位行列** | ✅ | `scripts/verify-a8.ts`（17 项断言）：`MAT-003 @ processes.csv:3:1` · `MAT-004 @ terms.csv:3:1` · `MAT-005 @ metrics.csv:2:5` · `MAT-002 @ stewards.csv:1:1` |
+| A8：干净样本四率可算且数值正确 | ✅ | 同一脚本：业务过程覆盖率 67%（2/3）· 术语挂接率 67%（4/6）· owner 归属完整率 100%（3/3，第三张表靠 T4 domain 继承）· KPI 可算率 67%（2/3）；期望值**人写死**，不生成快照 |
+| GL 11 / GV 15 / CV 4 全部实现 + 配置登记 + 夹具对 | ✅ | `rules/{gl,gv,cv}.ts`；已实现规则 **60 条**（M2 30 + M3 30）；`implementedCodes()` 60；夹具覆盖 **60/93**（`verify:catalog` 已按此口径断言） |
+| 三组各 ≥2 违例命中、good 零误报 | ✅ | `tests/semantics/fixtures.test.ts`：GL/GV/CV 各 11/15/5 对夹具，「bad 命中 + good 零误报」双向断言；bad 夹具要求 `path:line:column` 与真实路径 |
+| templates / coverage / governance 三模块 | ✅ | `src/templates/`（T1–T4 列契约 + 导入即校验 + 行列定位 + ID 唯一 + 多值 + 权限/凭据/注入护栏）、`src/coverage/`（矩阵 + 四率 + 需求追溯 + 孤儿，确定性结构）、`src/governance/`（domain 级继承 + CDE/分级/保留期助手 + 证据包三件套 + CODEOWNERS 生成） |
+| G2 ChangeSet（DSL diff） | ✅ | `src/dsl/change-set.ts`：两份 model JSON 的确定性结构 diff（增删表/列/类型/键/metadata/关系），无 git 依赖、无时间戳；GV-013 消费 |
+| G4 定点移植三件 | ✅ | `src/security/{secret-guard,prompt-injection,permission-manager}.ts`，只落地「素材/文档导入」注入面；单测 23 条 |
+| verify / test 全绿 | ✅ | `npm run verify` exit 0（新增 `verify:m3`、`verify:a8` 入链）；`npm test` **372 通过 / 0 失败** |
+
+### 17.2 实测契约事实（已钉进代码与测试）
+
+| # | 实测事实 | 影响 | 钉在哪 |
+|---|---|---|---|
+| **F10** | DBML 表级/字段级 metadata 列表**禁止尾逗号**（`retention: "x",\n]` → `DSL-1010 Expect a non-empty attribute name`） | 夹具与 Agent 生成的多行 metadata 最容易踩；报错信息完全不指向「尾逗号」 | GV-011 夹具（修复前后都留档） |
+| **F11** | `table.note` 缺席时是 **`null`**（不是 `undefined`） | 「有说明就豁免」类判据写成 `note !== undefined` 会把**所有没写 Note 的表**都豁免掉 → GV-004 曾整条失效（已改为判非空字符串） | `rules/gv.ts` GV-004 |
+| **F12** | `checkProject` 的 `available` 默认只有 `["dsl"]`：**注入了 materials/tds/graph 也必须显式传 available**，否则相关规则仍被 skip | 调用方「给了素材却还是 unknown」的最常见原因（不报错、只是降级） | `tests/semantics/fixtures.test.ts` runner、`engine.test.ts` 编辑时防抖组 |
+| **F13** | 四份素材的**多值单元格必须用引号包住**（`"customer,vendor"`）；不加引号是「列错位」而不是「多值」 | 脏数据判定必须先查列数与表头一致，否则真实的多值错误会被当成缺列 | `templates/index.ts` `parseCsv` + `MAT-005`、CV-008 夹具 |
+| **F14** | 参考实现 `secret-guard` 的连接串正则尾部用贪婪 `*` + 「末位非标点」，会把 URL 后的中文正文一起吞掉 | 素材场景里「脱敏」变成「删正文」；本仓改为整个尾部都不吃标点（**对参考实现的偏离，已记录**） | `security/secret-guard.test` 的「其它文本保持」断言 |
+
+### 17.3 偏离与待 owner 裁决点
+
+| # | 事项 | 现状做法 | 为何需要追认 |
+|---|---|---|---|
+| **M3-1** | `domain` 级归属的声明位置 | 定在 **T4 `stewards.csv` 的 `domain` 行**（表级可覆盖，工程级兜底） | DBML 的 Project 块拒自定义属性（F5），`model.yaml` 也没有域级段；T4 的键本来就是 domain。这是对 R14「domain 级继承」落点的确定，建议追认 |
+| **M3-2** | `GL-010` / `GL-008` 的「码值列 / 金额列」识别 | 用**可配置的命名后缀清单**（`code_column_suffixes` / `unit_column_suffixes`）+ 枚举类型；规则内置默认值 | spec §5 禁止「按名称相似度下语义结论」；这里只做「命中已声明词面 → 要求补声明」，方向相反。默认清单需要 owner 过目 |
+| **M3-3** | `GL-002` 只判**列**缺定义 | 表级缺定义仍归 CM-006（M2 已交付），避免同一缺口刷两条 | 清单原文写「表/列」，按「一个缺口一条 finding」收窄 |
+| **M3-4** | `GV-012` 是**后置一遍**而不是注册表规则 | 与 SC 组同款：判据是「本轮 error findings」，放进同一遍会自指 | 引擎接线只加一次，不影响「加规则 = 纯函数 + 夹具」的形状 |
+| **M3-5** | `GL-005` 的「定义高度重合」 | 字符 bigram 的 Jaccard ≥ 0.8（可配），**只提示不合并** | 纯算术、可解释、不引入同义词词典；阈值未在真实素材上校准（见 17.4） |
+
+### 17.4 诚实未完成账
+
+| # | 项 | 状态 |
+|---|---|---|
+| H1 | `checks.default.yaml` 里的 **params** 未随码表写入（`GL-008/010/011`、`GL-005` 的阈值/词表目前是规则内置默认） | ⏸ 规则已支持 `paramStrings/paramNumber`，但该 yaml 由 `scripts/gen-checks.mjs` 从清单生成，手改会被覆盖；等清单加 params 列再回写（D30 机制本身已就位） |
+| H2 | 证据包 / CODEOWNERS 只有**生成器 + 单测**，未接入 CLI/Studio 入口 | ⏸ 入口归属 M6（Studio 首启向导）与 M7（证据包随说明书导出）；生成器已确定性可测 |
+| H3 | `CV-007` 只判 T1/T3/T4 缺失（T2 缺失不单列） | 术语挂接率的分母是模型列，T2 缺失不影响该率可算；如需「术语表缺失」独立提示，加一条即可（一条规则 + 夹具） |
+| H4 | TDS / 图谱仍是 **stub adapter**（从 fixtures 的 `tds.json` / `graph.json` 读） | M7 接真数据：只换 `load`，标准结构（5 类实体）与降级语义已定型（D33） |
+| H5 | `GL-005` 阈值 0.8、`GL-010` 后缀清单未用真实素材校准 | 一期没有试点（D31）；`pilot-log` 攒到分布后再调（与 Scorecard 阈值同一节奏） |
+| H6 | 素材导入未接 Studio 的 ws 入口 | 目前只有库层面（`loadMaterials`）+ fixtures/A8 脚本；UI 入口随 M6 首启向导 |
+
+### 17.5 产物清单（M3 增量）
+
+```
+src/dsl/change-set.ts               # G2：model JSON 结构性 diff（GV-013 消费）
+src/security/{secret-guard,prompt-injection,permission-manager}.ts   # G4 定点移植（导入注入面）
+src/templates/index.ts              # T1–T4 列契约 + CSV 解析 + 导入即校验（MAT- 诊断，带行列）
+src/coverage/index.ts               # 业务过程 × 实体/表矩阵、四率、需求追溯、孤儿检测
+src/governance/inherit.ts           # R14 第二层：表 → domain(T4) → 工程；CDE/分级/保留期助手
+src/governance/{evidence,codeowners}.ts   # 证据包三件套骨架；CODEOWNERS 由 T4 生成
+src/tds/{types,adapter}.ts          # 外部输入标准结构 + stub adapter（async/缓存/降 unknown）
+src/semantics/rules/{gl,gv,cv}.ts   # GL 11 · GV 14(+GV-012 后置) · CV 4
+tests/fixtures/{GL,GV,CV}/**        # 30 组夹具（含 materials/ · tds.json · graph.json · baseline.dbml）
+tests/fixtures/materials/{dirty,clean}  # A8 的四份脏样本与干净样本（+ 干净 3NF 模型）
+scripts/verify-a8.ts                # A8 可执行判据（verify:a8）
+tests/{security,templates,coverage,governance,tds,dsl/change-set}.test.ts  # M3 单测
+```
+
+`npm run verify` 链新增 `verify:m3`（六个 M3 单测文件）与 `verify:a8`；`verify:catalog` 的夹具口径改为 **60/93** 并断言（其余 33 条 = 未实现/放弃 11 + 外部输入未实现 17 + SC 后置 5）。

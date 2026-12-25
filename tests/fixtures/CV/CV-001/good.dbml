@@ -1,0 +1,22 @@
+// CV-001（good）：T1 的两个业务过程都已建模 → 本码零命中
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  owner: "张三",
+  steward: "李四",
+  business_process: "P_CUSTOMER_CREATE"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+}
+
+Table customer_onboard [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  owner: "张三",
+  steward: "李四",
+  business_process: "P_CUST_ONBOARD"
+] {
+  id bigint [pk, definition: "激活记录主键", term_id: "T_ONBOARD_ID"]
+}

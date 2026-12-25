@@ -1,0 +1,15 @@
+// GV-006（bad）：source 与权威源指向不同系统 → warn
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  owner: "张三",
+  steward: "李四",
+  custodian: "DBA 组",
+  system_of_record: "mdm_prod.public.cust_master",
+  source: "crm_prod.public.customer",
+  retention: "保留 5 年",
+  update_frequency: "实时"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+}

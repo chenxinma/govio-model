@@ -1,0 +1,9 @@
+// GL-010（good）：金额列声明了币种单位 → 本码零命中
+Table orders [
+  layer: "source",
+  kind: "entity",
+  domain: "order"
+] {
+  id bigint [pk, definition: "订单主键", term_id: "T_ORDER_ID"]
+  total_amount decimal(18,2) [not null, definition: "订单总金额", unit: "CNY"]
+}

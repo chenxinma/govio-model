@@ -1,0 +1,11 @@
+// CV-001（bad）：T1 的 P_CUST_ONBOARD 在模型里没有对应实体/表 → error
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  owner: "张三",
+  steward: "李四",
+  business_process: "P_CUSTOMER_CREATE"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+}

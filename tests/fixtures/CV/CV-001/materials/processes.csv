@@ -1,0 +1,3 @@
+process_id,name,domain,description,owner,source_system,kpi_refs
+P_CUSTOMER_CREATE,客户建档,crm,新客户首次建档,张三,crm,
+P_CUST_ONBOARD,客户激活,crm,建档后完成首单激活,张三,crm,

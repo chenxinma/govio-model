@@ -1,0 +1,9 @@
+// GL-010（bad）：金额列未声明 unit（表示类缺失）→ warn
+Table orders [
+  layer: "source",
+  kind: "entity",
+  domain: "order"
+] {
+  id bigint [pk, definition: "订单主键", term_id: "T_ORDER_ID"]
+  total_amount decimal(18,2) [not null, definition: "订单总金额"]
+}

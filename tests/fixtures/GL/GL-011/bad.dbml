@@ -1,0 +1,9 @@
+// GL-011（bad）：定义含不可测措辞「大约」→ info/unknown（Agent 草案 + 人裁决，auto:false）
+Table orders [
+  layer: "source",
+  kind: "entity",
+  domain: "order"
+] {
+  id bigint [pk, definition: "订单主键", term_id: "T_ORDER_ID"]
+  delivered_at timestamp [definition: "下单后大约 3 天送达", term_id: "T_DELIVERED_AT"]
+}

@@ -1,0 +1,3 @@
+term_id,name,definition,synonyms,steward,status,source_standard
+T_CUST_ID,客户主键,客户的唯一标识,,李四,active,
+T_CUST_ID,客户编号,客户编码（重复 ID，与上一行冲突）,,李四,active,

@@ -1,0 +1,9 @@
+// GL-006（good）：模型定义与 TDS 标准一致 → 本码零命中
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+  code varchar(32) [not null, definition: "客户编码：全局唯一", term_id: "T_CUST_CODE", standard: "STD_CUST_CODE"]
+}

@@ -1,0 +1,2 @@
+metric_code,name,process_id,formula,dimensions,grain,additivity,owner
+M_CUST_CNT,客户数,P_CUSTOMER_CREATE,count(*),customer,日,additive,张三

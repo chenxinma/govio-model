@@ -23,6 +23,8 @@ import type { ScoreGateVerdict, Scorecard } from "../scorecard/scorecard.ts";
 import { manualChecklist } from "../scorecard/scorecard.ts";
 import type { ManualItem } from "../scorecard/scorecard.ts";
 import type { DslSource } from "../dsl/types.ts";
+import { buildCoverage, formatRate } from "../coverage/index.ts";
+import type { CoverageSnapshot } from "../coverage/index.ts";
 
 /** 12 节目录（标题即 spec §8.1 的节名；render 与测试都以此为准） */
 export const DOC_SECTIONS: readonly { no: number; title: string }[] = [
@@ -128,11 +130,6 @@ function countBy(findings: readonly Finding[]): Record<string, number> {
   return out;
 }
 
-function percent(part: number, total: number): string {
-  if (total === 0) return "unknown（分母为 0 / 素材未导入）";
-  return `${Math.round((part / total) * 100)}%（${part}/${total}）`;
-}
-
 /** 人工确认清单渲染（第 12 节；脚本与测试复用） */
 export function renderManualChecklist(items: readonly ManualItem[]): string {
   if (items.length === 0) return "- 无（无 unknown 项）";
@@ -174,34 +171,22 @@ function sectionOverview(input: DesignDocInput): string {
 }
 
 function sectionMatrix(input: DesignDocInput): string {
+  // M3：矩阵由 coverage/ 统一构建（说明书与 CV-001/002 用同一份口径，不各算一遍）
+  const coverage = buildCoverage({ model: input.model, materials: input.materials, manifest: input.manifest });
   const tables = tablesOf(input.model);
-  const byProcess = new Map<string, string[]>();
-  const unassigned: string[] = [];
-  for (const t of tables) {
-    const bp = metaStr(t.metadata, "business_process");
-    if (!bp) unassigned.push(t.name);
-    else byProcess.set(bp, [...(byProcess.get(bp) ?? []), t.name]);
-  }
-
-  const processes = new Map<string, { id: string; name: string; source: string }>();
-  for (const p of input.materials?.processes ?? []) {
-    processes.set(p.process_id, { id: p.process_id, name: p.name, source: "T1 素材" });
-  }
-  for (const id of byProcess.keys()) {
-    if (!processes.has(id)) processes.set(id, { id, name: "（素材未命中）", source: "模型 metadata 声明" });
-  }
-  const rows = [...processes.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const rows = coverage.matrix.processes;
 
   const headers = ["业务过程", "名称", ...tables.map((t) => t.name), "状态"];
   const body: string[][] = rows.map((p) => {
-    const modeled = byProcess.get(p.id) ?? [];
+    const modeled = new Set(p.tables);
     return [
-      p.id,
+      p.process_id,
       p.name,
-      ...tables.map((t) => (modeled.includes(t.name) ? "●" : "")),
-      modeled.length === 0 ? "⚠ 未建模（CV-001）" : `已建模 ${modeled.length} 张表 · 来源：${p.source}`,
+      ...tables.map((t) => (modeled.has(t.name) ? "●" : "")),
+      p.modeled ? `已建模 ${p.tables.length} 张表 · 来源：${p.source === "T1" ? "T1 素材" : "模型 metadata 声明"}` : "⚠ 未建模（CV-001）",
     ];
   });
+  const unassigned = coverage.matrix.unassignedTables;
   if (unassigned.length > 0)
     body.push(["（未声明业务过程）", "—", ...tables.map((t) => (unassigned.includes(t.name) ? "●" : "")), `⚠ ${unassigned.length} 张表未声明 business_process（CV-001 判据缺口）`]);
 
@@ -382,56 +367,58 @@ function sectionElementRegistry(input: DesignDocInput): string {
 }
 
 function sectionCoverage(input: DesignDocInput): string {
-  const tables = tablesOf(input.model);
-  const fieldsCount = tables.reduce((n, t) => n + (t.fields ?? []).length, 0);
-  const withTerm = tables.reduce((n, t) => n + (t.fields ?? []).filter((f) => metaStr(f.metadata, "term_id") !== undefined).length, 0);
-  const gov = input.manifest.governance;
-  const owned = tables.filter((t) => metaStr(t.metadata, "owner") ?? gov.owner).length;
+  // M3：四率/追溯/孤儿全部来自 coverage/ 的同一份快照（与 CV 组规则同口径）
+  const coverage: CoverageSnapshot = buildCoverage({ model: input.model, materials: input.materials, manifest: input.manifest });
+  const rates = coverage.rates;
+  const trace = coverage.trace;
+  const orphans = coverage.orphans;
+  const neededFields = tablesOf(input.model).reduce((n, t) => n + (t.fields ?? []).length, 0);
 
-  const processIds = new Set(
-    tables.map((t) => metaStr(t.metadata, "business_process")).filter((x): x is string => x !== undefined)
-  );
-  const materialProcesses = input.materials?.processes;
-  const denominator = materialProcesses ? materialProcesses.length : processIds.size;
-  const modeled = materialProcesses
-    ? materialProcesses.filter((p) => processIds.has(p.process_id)).length
-    : processIds.size;
-
-  const orphans = tables.filter((t) => !metaStr(t.metadata, "business_process") && !metaStr(t.metadata, "domain"));
-  const metrics = input.materials?.metrics;
+  const rateRow = (label: string, r: ReturnType<() => typeof rates.term_attachment>, note: string) => [label, formatRate(r), note];
   const rows: string[][] = [
-    [
-      "业务过程覆盖率",
-      denominator === 0 ? "unknown（无 T1 素材、模型内也无 business_process 声明）" : percent(modeled, denominator),
-      materialProcesses ? "T1 素材口径" : "模型 metadata 声明口径（T1 未导入 → 判据降 unknown，R11）",
-    ],
-    ["术语挂接率", percent(withTerm, fieldsCount), `列级 term_id 命中 / 列总数（${fieldsCount} 列）`],
-    ["owner 归属完整率", `${Math.round((owned / Math.max(tables.length, 1)) * 100)}%（${owned}/${tables.length}）`, "表级 owner 或工程级继承"],
-    [
-      "KPI 可算率",
-      metrics ? unknownKpi(metrics.length) : "unknown（T3 指标素材未导入；CV-003 判据依赖 Star，已延后二期，D29）",
-      "二期口径：指标 → 事实/维度/grain 可算性",
-    ],
+    rateRow("业务过程覆盖率", rates.business_process_coverage, rates.business_process_coverage.note),
+    rateRow("术语挂接率", rates.term_attachment, rates.term_attachment.note + `（${neededFields} 列）`),
+    rateRow("owner 归属完整率", rates.owner_ownership, rates.owner_ownership.note),
+    rateRow("KPI 可算率", rates.kpi_computability, rates.kpi_computability.note),
     [
       "需求覆盖率",
-      "unknown（CV-002 未实现 / 无需求素材；`requirement_refs` 仅登记）",
-      `${tables.reduce((n, t) => n + (metaStr(t.metadata, "requirement_refs") !== undefined ? 1 : 0), 0)} 张表已声明 requirement_refs`,
+      trace.rows.length === 0
+        ? "unknown（无 T1 需求/kpi_refs 素材；模型未声明 requirement_refs）"
+        : `${formatRate({ value: trace.rows.length === 0 ? null : (trace.rows.length - trace.uncovered.length) / trace.rows.length, numerator: trace.rows.length - trace.uncovered.length, denominator: trace.rows.length, note: "" })}（追溯矩阵 ${trace.rows.length} 条，未落地 ${trace.uncovered.length} 条）`,
+      "requirement_refs 命中的需求 / 已声明需求（CV-002 判据来源）",
     ],
     [
       "孤儿元素（候选）",
-      orphans.length === 0 ? "0（全部表至少声明了业务过程或主题域）" : `${orphans.length} 张表：${orphans.map((t) => t.name).join("、")}`,
-      "CV-004 未实现 → 只列候选，不产出 finding",
+      `表 ${orphans.tables.length} 张 · 未被引用的术语 ${orphans.terms.length} 个`,
+      orphans.tables.length === 0
+        ? "CV-004 已实现：无孤儿表"
+        : `表：${orphans.tables.join("、")}；CV-004 已实现（warn）`,
     ],
   ];
+
+  const traceSection =
+    trace.rows.length === 0
+      ? []
+      : [
+          "",
+          "**需求追溯矩阵**",
+          mdTable(
+            ["需求/KPI", "声明于", "模型元素", "状态"],
+            trace.rows.map((r) => [
+              r.requirement_id,
+              r.declaredIn === "T1" ? "T1 素材（kpi_refs）" : "模型 requirement_refs",
+              r.elements.length > 0 ? r.elements.join("、") : undefined,
+              r.covered ? "已落地" : "⚠ 无对应模型元素（CV-002）",
+            ])
+          ),
+        ];
+
   return [
     mdTable(["指标", "数值", "口径/状态"], rows),
+    ...traceSection,
     "",
     "> 覆盖率类判据的分母来自四份素材（T1–T4）。素材未导入时按 D28/R11 降 unknown，不猜、不阻塞。",
   ].join("\n");
-}
-
-function unknownKpi(metricCount: number): string {
-  return `unknown（T3 已导入 ${metricCount} 个指标，但 CV-003「指标可算」判据依赖 Star 档，已延后二期 D29）`;
 }
 
 function dqRuleTypes(meta: MetaRec): string[] {

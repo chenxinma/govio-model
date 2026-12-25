@@ -1,0 +1,4 @@
+process_id,name,domain,description,owner,source_system,kpi_refs
+P_CUSTOMER_CREATE,客户建档,crm,新客户首次建档,张三,crm,
+P_ORDER_CREATE,订单创建,order,下单与支付,李四,oms,
+P_REFUND,退款申请,order,退款受理与审批,李四,oms,

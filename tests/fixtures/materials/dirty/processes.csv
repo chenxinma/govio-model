@@ -1,0 +1,4 @@
+process_id,name,domain,description,owner,source_system,kpi_refs
+P_CUSTOMER_CREATE,客户建档,crm,新客户首次建档,张三,crm,
+,P_ORDER_PAY,order,支付过程缺 process_id,李四,oms,
+P_ORDER_CREATE,订单创建,order,下单,李四,oms,

@@ -1,0 +1,9 @@
+// GL-007（good）：已把图谱别名写进 synonyms → 本码零命中
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+  code varchar(32) [not null, definition: "客户编码：全局唯一", term_id: "T_CUST_CODE", synonyms: "客户号,客户编号"]
+}

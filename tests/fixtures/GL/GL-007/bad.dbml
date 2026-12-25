@@ -1,0 +1,9 @@
+// GL-007（bad）：图谱里有别名，但模型没声明 synonyms → info
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+  code varchar(32) [not null, definition: "客户编码：全局唯一", term_id: "T_CUST_CODE"]
+}

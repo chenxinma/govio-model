@@ -1,0 +1,11 @@
+// GL-002（bad）：列没有 definition（只有 Note 不算定义）→ warn
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, term_id: "T_CUST_ID"]
+  code varchar(32) [not null, unique, term_id: "T_CUST_CODE"]
+
+  Note: '客户表（缺定义）'
+}

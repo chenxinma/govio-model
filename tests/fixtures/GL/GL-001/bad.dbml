@@ -1,0 +1,9 @@
+// GL-001（bad）：列未挂术语（无 term_id / standard / code_set）→ warn
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "客户主键"]
+  code varchar(32) [not null, unique, definition: "客户编码：全局唯一"]
+}

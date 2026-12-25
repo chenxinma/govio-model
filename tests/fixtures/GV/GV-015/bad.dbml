@@ -1,0 +1,8 @@
+// GV-015（bad）：主题域 crm 继承不到 owner/steward（T4 无该 domain，工程级也没声明）→ error
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+}

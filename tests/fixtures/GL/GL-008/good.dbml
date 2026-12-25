@@ -1,0 +1,9 @@
+// GL-008（good）：码值列声明了 code_set 与允许值 → 本码零命中
+Table orders [
+  layer: "source",
+  kind: "entity",
+  domain: "order"
+] {
+  id bigint [pk, definition: "订单主键", term_id: "T_ORDER_ID"]
+  order_status varchar(20) [not null, definition: "订单状态", code_set: "CS_ORDER_STATUS", allowed_values: "new,paid,closed"]
+}

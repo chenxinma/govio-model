@@ -1,0 +1,9 @@
+// GV-012（bad）：表标 approved 但仍有 error 级 findings（缺 owner）→ error
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  lifecycle_state: "approved"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+}

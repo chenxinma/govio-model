@@ -18,6 +18,9 @@ import { compareFindings } from "../dsl/types.ts";
 import type { CheckDef, Needs } from "./checks.ts";
 import type { ModelManifest } from "../project/manifest.ts";
 import type { NamingPack } from "./naming-pack.ts";
+import type { Materials } from "../templates/index.ts";
+import type { ChangeSet } from "../dsl/change-set.ts";
+import type { GraphSnapshot, TdsSnapshot } from "../tds/types.ts";
 
 /** 三态判定结果 */
 export type TriState = "consistent" | "conflict" | "unknown";
@@ -25,26 +28,13 @@ export type TriState = "consistent" | "conflict" | "unknown";
 /** 规则作用域：决定引擎把什么喂给它、以及默认定位在哪一层 */
 export type RuleScope = "model" | "table" | "field" | "ref";
 
-/** 外部输入快照（Tier-1/2）；缺失时相关规则降 unknown，不抛（D28） */
-export interface Materials {
-  /** T1 业务流程清单 */
-  processes?: { process_id: string; name: string; domain?: string }[];
-  /** T2 术语表 */
-  terms?: { term_id: string; name: string; definition?: string; synonyms?: string[] }[];
-  /** T3 指标/KPI 清单 */
-  metrics?: { metric_code: string; name: string; process_id?: string }[];
-  /** T4 归属表 */
-  stewards?: { domain: string; owner?: string; steward?: string; custodian?: string }[];
-}
-
-export interface TdsSnapshot {
-  standards?: { standard_id: string; name?: string; definition?: string; allowed_values?: string[] }[];
-  rules?: { rule_id: string; table?: string; column?: string; type?: string; threshold?: unknown }[];
-  results?: { rule_id: string; pass_rate?: number }[];
-  tickets?: { ticket_id: string; rule_id?: string; owner?: string; closed_at?: string }[];
-  /** 拉取时间：证据可复现（R17） */
-  fetched_at?: string;
-}
+/**
+ * 外部输入快照（Tier-1/2）；缺失时相关规则降 unknown，不抛（D28）。
+ * `Materials` 的行结构唯一定义在 `templates/`（导入即校验的那一份），这里只做转发 ——
+ * 避免「规则里一套、素材加载里另一套」的双口径。
+ */
+export type { Materials };
+export type { TdsSnapshot, GraphSnapshot };
 
 export interface RuleInput {
   manifest: ModelManifest;
@@ -56,7 +46,9 @@ export interface RuleInput {
   /** 缺省 = 不可用；规则必须显式判 undefined 并降 unknown */
   materials?: Materials;
   tds?: TdsSnapshot;
-  graph?: { standards?: string[]; metrics?: string[]; terms?: string[] };
+  graph?: GraphSnapshot;
+  /** G2 的 DSL diff（GV-013 消费）；缺省 = 无基线 → 降 unknown */
+  changeSet?: ChangeSet;
 }
 
 /** 定位（可选）：缺省时用引擎按 scope 给的锚点 */

@@ -1,0 +1,15 @@
+// GV-004（bad）：owner = steward = custodian 且无说明 → warn
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  owner: "张三",
+  steward: "张三",
+  custodian: "张三",
+  system_of_record: "crm_prod.public.customer",
+  retention: "保留 5 年",
+  update_frequency: "实时"
+] {
+  id bigint [pk, definition: "客户主键", term_id: "T_CUST_ID"]
+  code varchar(32) [not null, definition: "客户编码：全局唯一", term_id: "T_CUST_CODE"]
+}
