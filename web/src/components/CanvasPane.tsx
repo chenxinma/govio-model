@@ -2,7 +2,8 @@
  * 中栏画布（只读，D26）：@xyflow/react。
  * 节点 = 表卡片（名称 sans bold、kind/domain mono caption、字段 mono 小字、
  * 右上 worst-severity 徽标 + findings 计数）；边 = model refs 的 endpoints 连线。
- * 布局：domain 分组列（排序），列内垂直堆叠 —— 手写确定性布局，不用 dagre。
+ * 布局：dagre 分层（TB）；分组视图按组分别布局后横向排列成列（分组头在上，组间留白，
+ * 确定性排序，不用随机/时间）。
  * 点节点 → locate(表 anchor)（双向定位的画布侧）。
  *
  * 空态分型：
@@ -32,14 +33,24 @@ import type { Severity } from "../../../src/dsl/types.ts";
 
 /** 布局常量（确定性）：与 styles.css 的 .table-card 宽度保持一致 */
 const NODE_W = 224;
+/** 分组头占位高度（分组头 + 与成员节点的间距） */
+const GROUP_HEADER_H = 44;
+/** 分组列之间的间距 */
+const GROUP_GAP = 72;
 /** 表默认展示字段数上限，超出折叠 */
 const FIELD_COLLAPSE_LIMIT = 10;
-/** 卡片高度估算：头部+meta+字段行（与 .table-card 的 padding/行高对应） */
+/**
+ * 卡片高度估算：与 styles.css 的 .table-card 实际占位对齐
+ * （padding 12×2 + 标题 21 + meta 4+20 = 69 → 取 70；字段区 8 margin + 8 padding + 1 border + 17/行；
+ *  展开按钮 4 margin + 4 padding + 1 border + 17 行高 = 26）。
+ * shortcut: 估算而非实测 DOM（避免渲染→重测→重布局抖动）；改 .table-card 样式时同步此常量。
+ */
 function cardHeight(d: TableNodeData): number {
   const total = d.fields.length;
   const visible = !d.showFields ? 0 : (total <= FIELD_COLLAPSE_LIMIT || d.expanded ? total : FIELD_COLLAPSE_LIMIT);
-  const toggleRow = d.showFields && total > FIELD_COLLAPSE_LIMIT ? 22 : 0;
-  return 56 + visible * 17 + toggleRow;
+  const fieldsBlock = d.showFields && total > 0 ? 17 + visible * 17 : 0;
+  const toggleRow = d.showFields && total > FIELD_COLLAPSE_LIMIT ? 26 : 0;
+  return 70 + fieldsBlock + toggleRow;
 }
 
 /**
@@ -215,6 +226,11 @@ export function CanvasPane() {
   const cursor = useStore((s) => s.cursor);
   const layout = viewLayout(view);
 
+  // 切视图时把「原名/描述」复位到该视图的默认口径（概念→描述，其余→原名），之后用户可手动覆盖
+  useEffect(() => {
+    setDisplay(layout.tableLabel);
+  }, [layout.tableLabel]);
+
   // A5 反向定位：DSL 光标落进哪个 Table 块 → 高亮哪个节点（纯函数在 shared/canvas.ts）
   const activeTable = useMemo(
     () => (cursor ? tableAtLine(anchors, cursor.path, cursor.line) : null),
@@ -267,7 +283,7 @@ export function CanvasPane() {
           line: anchor?.line ?? 0,
           column: anchor?.column ?? 0,
           // 视图策略（四视图）单点决定：字段/类型/标题口径
-          display: layout.tableLabel === "desc" && display === "name" ? "desc" : display,
+          display,
           showFields: layout.showFields && showFields,
           showTypes: layout.showTypes,
           active: activeTable === t.name,
@@ -291,40 +307,67 @@ export function CanvasPane() {
 
     const laid = layoutWithDagre(outNodes, outEdges);
 
-    // 分组头节点：放在该组最上最左的成员之上（确定性：成员按表名序）
+    // 分组头节点 + 布局：按组分别 dagre 布局，再横向排成列（组头在上、组间留白，避免重叠）
+    const countsByGroup = new Map<string, number>();
+    for (const t of sorted) {
+      const key = groupOfTable.get(t.name) ?? "";
+      countsByGroup.set(key, (countsByGroup.get(key) ?? 0) + 1);
+    }
     const groupNodes: Node[] = [];
+    let placed: Node[] = laid;
     if (layout.groupBy !== "none") {
+      placed = [];
+      let cursorX = 0;
       for (const key of groups) {
         const members = laid.filter((n) => groupOfTable.get(String((n.data as TableNodeData).name)) === key);
+        const memberIds = new Set(members.map((m) => m.id));
+        const internalEdges = outEdges.filter((e) => memberIds.has(e.source) && memberIds.has(e.target));
+        const local = layoutWithDagre(members, internalEdges);
+        const minX = local.length > 0 ? Math.min(...local.map((n) => n.position.x)) : 0;
+        const minY = local.length > 0 ? Math.min(...local.map((n) => n.position.y)) : 0;
+        const norm = local.map((n) => ({
+          ...n,
+          position: { x: n.position.x - minX, y: n.position.y - minY },
+        }));
+        const groupW = norm.length > 0
+          ? Math.max(...norm.map((n) => n.position.x + NODE_W))
+          : 0;
+        // 组头按钮宽度按文字估算（等宽字 + caret + 计数 + padding），避免长组名探出列宽
+        const headerW = Math.max(160, key.length * 9 + 72);
         const data: GroupNodeData = {
           label: key,
-          count: members.length,
+          count: countsByGroup.get(key) ?? 0,
           collapsed: isCollapsed(key),
           onToggle: toggleGroup,
         };
-        const x = members.length > 0 ? Math.min(...members.map((m) => m.position.x)) : 0;
-        const y = members.length > 0 ? Math.min(...members.map((m) => m.position.y)) - 44 : 0;
         groupNodes.push({
           id: `group:${key}`,
           type: "group",
-          position: { x, y },
+          position: { x: cursorX, y: 0 },
           data,
           draggable: false,
           selectable: false,
         });
+        for (const n of norm) {
+          placed.push({
+            ...n,
+            position: { x: cursorX + n.position.x, y: GROUP_HEADER_H + n.position.y },
+          });
+        }
+        cursorX += Math.max(groupW, headerW) + GROUP_GAP;
       }
     }
 
-    return { nodes: [...groupNodes, ...laid], edges: outEdges };
+    return { nodes: [...groupNodes, ...placed], edges: outEdges };
   }, [
     model, anchors, findings, display, showFields, expanded, toggleExpand,
     layout, collapsedGroups, toggleGroup, activeTable,
   ]);
 
-  // 数据到位/变化后重新适配视口（展开/折叠字段不重适配）
+  // 数据/视图/折叠变化后重新适配视口（展开/折叠字段不重适配）
   useEffect(() => {
     if (nodes.length > 0) flow?.fitView({ padding: 0.15 });
-  }, [model, flow]);
+  }, [model, flow, view, collapsedGroups]);
 
   // 等待 check：非错误文案
   if (!model && anchors === null) {
@@ -434,54 +477,56 @@ export function CanvasPane() {
     <div className="canvas-body">
       <div className="canvas-wrap">
         <div className="canvas-toolbar">
-        <div className="canvas-view-toggle" role="group" aria-label="画布视图（只读）">
-          {CANVAS_VIEWS.map((v) => (
-            <button
-              key={v.view}
-              type="button"
-              className={`button-small${view === v.view ? " canvas-view-toggle-active" : ""}`}
-              aria-pressed={view === v.view}
-              title={v.title}
-              onClick={() => setCanvasView(v.view)}
-            >
-              {v.label}
-            </button>
-          ))}
-        </div>
-        {activeTable !== null && (
-          <div className="canvas-locate-hint t-caption" title="DSL 光标所在表（DSL 行 → 节点反向定位）">
-            DSL 行 → 表：{activeTable}
+          <div className="canvas-view-toggle" role="group" aria-label="画布视图（只读）">
+            {CANVAS_VIEWS.map((v) => (
+              <button
+                key={v.view}
+                type="button"
+                className={`button-small${view === v.view ? " canvas-view-toggle-active" : ""}`}
+                aria-pressed={view === v.view}
+                title={v.title}
+                onClick={() => setCanvasView(v.view)}
+              >
+                {v.label}
+              </button>
+            ))}
           </div>
-        )}
-        <div className="canvas-view-toggle" role="group" aria-label="画布显示内容">
-          <button
-            type="button"
-            className={`button-small${display === "name" ? " canvas-view-toggle-active" : ""}`}
-            aria-pressed={display === "name"}
-            title="表/字段显示原始名字"
-            onClick={() => setDisplay("name")}
-          >
-            原名
-          </button>
-          <button
-            type="button"
-            className={`button-small${display === "desc" ? " canvas-view-toggle-active" : ""}`}
-            aria-pressed={display === "desc"}
-            title="表/字段显示 definition 描述（缺 definition 时回退原名）"
-            onClick={() => setDisplay("desc")}
-          >
-            描述
-          </button>
-          <button
-            type="button"
-            className={`button-small canvas-view-fields${showFields ? " canvas-view-toggle-active" : ""}`}
-            aria-pressed={showFields}
-            title="显示/隐藏字段（隐藏后仅展示表名）"
-            onClick={() => setShowFields((v) => !v)}
-          >
-            字段
-          </button>
-        </div>
+          {activeTable !== null && (
+            <div className="canvas-locate-hint t-caption" title="DSL 光标所在表（DSL 行 → 节点反向定位）">
+              DSL 行 → 表：{activeTable}
+            </div>
+          )}
+          <div className="canvas-view-toggle" role="group" aria-label="画布显示内容">
+            <button
+              type="button"
+              className={`button-small${display === "name" ? " canvas-view-toggle-active" : ""}`}
+              aria-pressed={display === "name"}
+              title="表/字段显示原始名字"
+              onClick={() => setDisplay("name")}
+            >
+              原名
+            </button>
+            <button
+              type="button"
+              className={`button-small${display === "desc" ? " canvas-view-toggle-active" : ""}`}
+              aria-pressed={display === "desc"}
+              title="表/字段显示 definition 描述（缺 definition 时回退原名）"
+              onClick={() => setDisplay("desc")}
+            >
+              描述
+            </button>
+            {layout.showFields && (
+              <button
+                type="button"
+                className={`button-small canvas-view-fields${showFields ? " canvas-view-toggle-active" : ""}`}
+                aria-pressed={showFields}
+                title="显示/隐藏字段（隐藏后仅展示表名）"
+                onClick={() => setShowFields((v) => !v)}
+              >
+                字段
+              </button>
+            )}
+          </div>
         </div>
         <ReactFlow
           onInit={setFlow}

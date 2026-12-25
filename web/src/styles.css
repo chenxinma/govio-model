@@ -404,6 +404,12 @@ button {
   position: relative;
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.canvas-wrap > .react-flow {
+  flex: 1;
+  min-height: 0;
 }
 .react-flow {
   background: var(--color-canvas);
@@ -470,19 +476,23 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 画布工具条：视图切换 + 显示口径 + 反向定位提示（单列堆叠，不互相遮挡） */
+/* 画布工具条：普通流内的一条顶栏（不再 absolute 叠在图上遮节点）：视图切换 + 显示口径 + 反向定位提示 */
 .canvas-toolbar {
-  position: absolute;
-  top: var(--space-sm);
-  left: var(--space-sm);
-  z-index: 5;
+  flex: none;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-xxs);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xxs) var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border-bottom: 1px solid var(--color-hairline);
+  background: var(--color-canvas);
+}
+.canvas-toolbar .button-small {
+  padding: var(--space-xxs) var(--space-xs);
 }
 .canvas-view-toggle {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-xxs);
 }
 .canvas-locate-hint {
