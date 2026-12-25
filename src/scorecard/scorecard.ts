@@ -2,9 +2,9 @@
  * Scorecard（M5）：Hoberman 十类里**自动的 7 类**直接打分，**人判的 3 类**一期只记
  * 「未裁决」= SC-003 info（spec §5.2 / D17 修订 / D29）。
  *
- * 口径（catalog §0 的 Hoberman 映射，去星型化后）：
+ * 口径（catalog §0 的 Hoberman 映射，去星型化后；D37：DQ 质量规则覆盖另行统计，不进设计分）：
  *   Correctness ← N3/ST/DV/XS · Completeness ← CV/GV/GL 缺失项 · Scheme ← 分层与主题域归属
- *   Structure ← 键/范式/关系 · Standards ← CM/GL 贯标 · Consistency ← XS/GL · Data ← DQ/PH
+ *   Structure ← 键/范式/关系 · Standards ← CM/GL 贯标 · Consistency ← XS/GL · Data ← PH
  *
  * 打分方式：**按 check state 算规则级比例**，不按 finding 条数加权 ——
  * 一条规则报 10 处和报 1 处是同一种「不达标」，加权会让分数随模型规模漂移。
@@ -43,7 +43,7 @@ export const CATEGORY_BASIS: Readonly<Record<AutoCategory, readonly string[]>> =
   Structure: ["N3-*", "XS-004", "XS-005", "XS-007", "CM-008"],
   Standards: ["CM-*", "GL-006", "GL-009"],
   Consistency: ["XS-*", "GL-004", "GL-005", "GL-009"],
-  Data: ["DQ-*", "PH-*"],
+  Data: ["PH-*"],
 };
 
 export interface CategoryScore {

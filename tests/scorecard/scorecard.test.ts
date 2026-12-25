@@ -295,7 +295,7 @@ describe("Scorecard 十类发现顺序与 severity 排序无关的稳健性", ()
     assert.match(basisOf("Structure"), /N3-\*/);
     assert.match(basisOf("Standards"), /CM-\*/);
     assert.match(basisOf("Consistency"), /XS-\*/);
-    assert.match(basisOf("Data"), /DQ-\*/);
+    assert.match(basisOf("Data"), /PH-\*/);
     assert.match(basisOf("Scheme"), /GV-015/);
   });
 
