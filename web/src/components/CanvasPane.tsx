@@ -63,7 +63,8 @@ function layoutWithDagre(nodes: Node[], edges: Edge[]): Node[] {
   if (nodes.length === 0) return nodes;
   const g = new Dagre.graphlib.Graph();
   g.setDefaultEdgeLabel(() => ({}));
-  g.setGraph({ rankdir: "TB", nodesep: 48, ranksep: 72, edgesep: 24, ranker: "network-simplex" });
+  // LR：与 left/right 连接点一致（源从右侧出，目标从左侧入）
+  g.setGraph({ rankdir: "LR", nodesep: 48, ranksep: 72, edgesep: 24, ranker: "network-simplex" });
   const sizeOf = (n: Node): { width: number; height: number } => ({
     width: NODE_W,
     height: cardHeight(n.data as TableNodeData),
@@ -123,10 +124,10 @@ function TableNode({ data }: NodeProps) {
   return (
     <div className={`table-card${d.active ? " table-card-active" : ""}`}>
       {/* xyflow 的边必须锚在节点 handle 上：没有 handle 边根本不渲染。
-          上 target 下 source 单 handle：边方向（ref 朝向）MVP 不表达，
+          左 target / 右 source：与 dagre LR 布局、smoothstep 水平连线一致；
           视觉 handle 在 CSS 里隐藏，只作锚点。 */}
-      <Handle type="target" position={Position.Top} className="table-handle" isConnectable={false} />
-      <Handle type="source" position={Position.Bottom} className="table-handle" isConnectable={false} />
+      <Handle type="target" position={Position.Left} className="table-handle" isConnectable={false} />
+      <Handle type="source" position={Position.Right} className="table-handle" isConnectable={false} />
       <div className="table-card-head">
         <span
           className="table-card-name"
@@ -304,7 +305,7 @@ export function CanvasPane() {
       const source = `table:${from?.tableName ?? ""}`;
       const target = `table:${to?.tableName ?? ""}`;
       if (tableIds.has(source) && tableIds.has(target)) {
-        outEdges.push({ id: `ref:${i}`, source, target });
+        outEdges.push({ id: `ref:${i}`, source, target, type: "smoothstep" });
       }
     });
 
