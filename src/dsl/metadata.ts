@@ -112,6 +112,8 @@ export const META_KEYS: readonly MetaKeyDef[] = [
   { key: "freshness_sla", targets: ["table"], valueType: "string", commits: ["C4"], phase: 1, doc: "时效 SLA（GV-011：两者皆缺 = warn）" },
   { key: "partition_by", targets: ["table"], valueType: "string", commits: ["C3"], phase: 1, doc: "分区/分布键说明（PH-004：大表无声明 = warn）" },
   { key: "timezone", targets: ["field"], valueType: "string", commits: ["C3"], phase: 1, doc: "时间列的时区语义或 UTC 约定（PH-008）" },
+  { key: "charset", targets: ["table", "field"], valueType: "string", commits: ["C3"], phase: 1, doc: "字符集（PH-007：跨库迁移到 MySQL/Oracle 时未声明 = info）" },
+  { key: "collation", targets: ["table", "field"], valueType: "string", commits: ["C3"], phase: 1, doc: "排序规则（与 charset 同属 PH-007 的声明）" },
   { key: "requirement_refs", targets: ["table", "field"], valueType: "json", commits: ["C5"], phase: 1, doc: "需求 ID（追溯矩阵；CV-004 孤儿元素判据）" },
   { key: "lifecycle_state", targets: ["project", "table"], valueType: "enum", allowed: ["draft", "in_review", "approved", "published", "retired"], commits: ["C5"], phase: 1, doc: "生命周期状态；**定稿需门槛通过 + PR 批准**（GV-012）" },
   { key: "change_set", targets: ["project", "table"], valueType: "string", commits: ["C5"], phase: 1, doc: "变更单号（GV-013：published 后被改却无变更单 = error）" },

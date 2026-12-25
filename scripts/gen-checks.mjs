@@ -64,6 +64,7 @@ const PARAMS = {
   "CM-002": { max_identifier_chars: 63, note: "取最严：PG 63 / MySQL 64 / Oracle 128" },
   "PH-004": { large_table_rows: 100000000 },
   "PH-005": { wide_table_columns: 200 },
+  "PH-006": { long_text_chars: 255 },
   "RV-003": { min_confidence: 0.6 },
   "ST-014": { max_flag_columns: 5 },
 };

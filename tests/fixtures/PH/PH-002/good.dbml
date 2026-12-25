@@ -1,0 +1,7 @@
+// PH-002（good）：目标方言含 duckdb，但没有 increment 列 → 零误报
+Table orders [
+  domain: "order"
+] {
+  id bigint [pk]
+  order_no varchar(32) [not null]
+}

@@ -1,0 +1,7 @@
+// PH-002（bad）：目标方言含 duckdb，id 用 increment → 将改写为 CREATE SEQUENCE + nextval()
+Table orders [
+  domain: "order"
+] {
+  id bigint [pk, increment]
+  order_no varchar(32) [not null]
+}

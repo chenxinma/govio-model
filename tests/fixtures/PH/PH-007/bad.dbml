@@ -1,0 +1,7 @@
+// PH-007（bad）：目标方言含 mysql/oracle，表未声明 charset/collation → info
+Table customer [
+  domain: "crm"
+] {
+  id bigint [pk]
+  name varchar(200) [not null]
+}

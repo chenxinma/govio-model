@@ -1,0 +1,21 @@
+// PH-003（good）：高频查询列都已建索引 → 零误报
+Table customer [
+  domain: "crm"
+] {
+  id bigint [pk]
+}
+
+Table orders [
+  domain: "order"
+] {
+  id bigint [pk]
+  customer_id bigint [not null]
+  order_no varchar(32) [not null]
+
+  indexes {
+    customer_id
+    order_no
+  }
+}
+
+Ref: customer.id < orders.customer_id

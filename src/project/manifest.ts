@@ -17,6 +17,7 @@ import { parse as parseYaml } from "yaml";
 import { validateMetadata } from "../dsl/metadata.ts";
 import type { Finding, Severity } from "../dsl/types.ts";
 import type { Paradigm } from "../dsl/metadata.ts";
+import { DIALECTS, isDialect } from "../ddl/dialects.ts";
 
 /** 一期只 3nf 生效（D29）；star/datavault 为二期占位，读到只提示不报错 */
 export const PARADIGMS: readonly Paradigm[] = ["3nf", "star", "datavault"];
@@ -58,6 +59,13 @@ export interface ModelManifest {
    * 这几条检查降 `unknown` 而不是全报违规（宁可 unknown 不误报）。
    */
   naming_pack?: string;
+  /**
+   * 目标物理方言（`targets: [postgres, duckdb, trino]`，可选）。
+   * PH-001（trino 不支持的构造）/ PH-002（duckdb 无 identity）/ PH-007（mysql·oracle 缺字符集）
+   * 靠它判「目标方言」；未声明 → 这几条降 unknown（D28：不猜目标库）。
+   * 枚举以 `src/ddl/dialects.ts` 的 DIALECTS 为唯一真源（五方言）。
+   */
+  targets?: string[];
   gate: {
     mode: GateMode;
     block_on: Severity[];
@@ -256,6 +264,19 @@ export function loadManifest(path: string): LoadedManifest {
     else naming_pack = np;
   }
 
+  // ---- targets（可选）：目标物理方言，PH 组判据的来源 ----
+  let targets: string[] | undefined;
+  if (doc.targets !== undefined && doc.targets !== null) {
+    if (!Array.isArray(doc.targets) || doc.targets.some((t) => typeof t !== "string" || t.length === 0)) {
+      at(1, "CFG-044", "error", `targets 应是方言名单（如 [postgres, duckdb]），当前 ${JSON.stringify(doc.targets)}`);
+    } else {
+      targets = doc.targets as string[];
+      const unknown = targets.filter((t) => !isDialect(t));
+      if (unknown.length > 0)
+        at(1, "CFG-045", "error", `targets 含未知方言：${unknown.join(", ")}（允许：${DIALECTS.join(" / ")}）`);
+    }
+  }
+
   const hasError = findings.some((f) => f.severity === "error");
   if (hasError || !name || !version || !entry)
     return { findings, path };
@@ -270,6 +291,7 @@ export function loadManifest(path: string): LoadedManifest {
       inputs: { entry, materials, tds_source },
       checks,
       ...(naming_pack ? { naming_pack } : {}),
+      ...(targets ? { targets } : {}),
       gate: { mode: gateMode, block_on, scorecard_thresholds },
       raw: doc,
     },

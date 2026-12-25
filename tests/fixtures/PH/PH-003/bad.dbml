@@ -1,0 +1,16 @@
+// PH-003（bad）：统计素材说 customer_id / order_no 是高频查询列，但两者都没有索引 → info
+Table customer [
+  domain: "crm"
+] {
+  id bigint [pk]
+}
+
+Table orders [
+  domain: "order"
+] {
+  id bigint [pk]
+  customer_id bigint [not null]
+  order_no varchar(32) [not null]
+}
+
+Ref: customer.id < orders.customer_id

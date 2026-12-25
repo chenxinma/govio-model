@@ -1,0 +1,8 @@
+// PH-008（good）：时间列声明了 UTC 约定 → 零误报
+Table event_log [
+  domain: "ops"
+] {
+  id bigint [pk]
+  occurred_at timestamp [not null, timezone: "UTC"]
+  loaded_at timestamptz [not null]
+}

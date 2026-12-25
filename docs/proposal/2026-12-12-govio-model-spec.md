@@ -187,6 +187,7 @@ DBML 自定义属性实测可用（开源 parser，落到 `table.metadata` / `fi
 | `cardinality` / `optional` | ref | `1:1`\|`1:N`\|`M:N`\|`unknown` / bool | **逆向默认 unknown**，人工确认后升级 |
 | `evidence` / `confidence` | ref、提议构件 | `graph:RELATES_TO`/`explore:overlap=0.83`/`name:similarity=0.91`/`human` + 0–1 | 证据纪律，无证据 → unknown |
 | `source` | 表 | `datasource.schema.table` | 逆向溯源、跨层映射、权威源核对 |
+| `partition_by` / `timezone` / `charset` / `collation` | 表·列 | 分区或分布键说明 / 时区语义（或 UTC 约定）/ 字符集 / 排序规则 | **PH-004 / PH-008 / PH-007 的判据来源（M4 起）**；`charset`·`collation` 是 M4 新增登记 |
 
 ### 4.2 语义与标准（C2）
 

@@ -1,0 +1,9 @@
+// PH-007（good）：同样目标含 mysql/oracle，但声明了 charset/collation → 零误报
+Table customer [
+  domain: "crm",
+  charset: "utf8mb4",
+  collation: "utf8mb4_general_ci"
+] {
+  id bigint [pk]
+  name varchar(200) [not null]
+}

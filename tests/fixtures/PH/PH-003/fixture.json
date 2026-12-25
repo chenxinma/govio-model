@@ -1,0 +1,1 @@
+{ "stats": { "tables": [ { "table": "orders", "query_columns": ["customer_id", "order_no"] } ] } }

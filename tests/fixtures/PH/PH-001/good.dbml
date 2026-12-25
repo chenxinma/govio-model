@@ -1,0 +1,8 @@
+// PH-001（good）：目标方言含 trino，但模型里没有任何 trino 不支持的构造 → 零误报
+Table event_log [
+  domain: "ops"
+] {
+  event_name varchar(64) [not null]
+  payload varchar(400)
+  occurred_at timestamp [not null, timezone: "UTC"]
+}

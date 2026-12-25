@@ -38,9 +38,9 @@ const FIXTURES = "tests/fixtures";
 const DEFAULT_PACK = fileURLToPath(new URL("../../config/naming.default.yaml", import.meta.url));
 
 /** 已实现规则码组（A4：每组 ≥2 条违例、正确样本零误报；DQ/N3-004/CV-009 按 owner 裁决不做） */
-const M2_GROUPS = ["CM", "N3", "XS"] as const;
+const M2_GROUPS = ["CM", "N3", "XS", "PH"] as const;
 
-function manifestFor(entry: string): ModelManifest {
+function manifestFor(entry: string, dialects?: string[]): ModelManifest {
   return {
     name: "fixture",
     version: "0.0.0",
@@ -49,6 +49,7 @@ function manifestFor(entry: string): ModelManifest {
     governance: {},
     inputs: { entry, materials: [], tds_source: null },
     checks: { mode: "default" },
+    ...(dialects ? { targets: dialects } : {}),
     gate: { mode: "strict", block_on: ["error"], scorecard_thresholds: null },
     raw: {},
   };
@@ -59,39 +60,57 @@ interface FixtureRun {
   parseOk: boolean;
   unimplemented: string[];
   errors: { code: string; message: string }[];
+  states: Record<string, string>;
+}
+
+/** 夹具可选的工程级配置（`fixture.json`）：目标方言（PH-001/002/007）与统计素材（PH-003/004） */
+interface FixtureConfig {
+  dialects?: string[];
+  stats?: { tables?: { table: string; rows?: number; query_columns?: string[] }[] };
+}
+
+function fixtureConfig(dir: string): FixtureConfig {
+  const p = join(ROOT, dir, "fixture.json");
+  if (!existsSync(p)) return {};
+  return JSON.parse(readFileSync(p, "utf8")) as FixtureConfig;
 }
 
 /** 跑一份夹具：与 checkProject 同一条链，只是工程清单在内存里 */
-function runFixture(dir: string, file: string, packOverride?: string): FixtureRun {
+function runFixture(dir: string, file: string, packOverride?: string, config?: FixtureConfig): FixtureRun {
   const abs = join(ROOT, dir, file);
   const entry = `${dir}/${file}`.split(sep).join("/");
   const text = readFileSync(abs, "utf8");
+  const cfg = config ?? fixtureConfig(dir);
   const parsed = parseModel([{ path: entry, text }], entry);
   if (parsed.database && parsed.json) normalizeTypes(parsed.database, parsed.json);
   const positions = buildPositions(parsed.database, entry);
   const packPath = packOverride ?? (existsSync(join(ROOT, dir, "pack.yaml")) ? join(ROOT, dir, "pack.yaml") : DEFAULT_PACK);
   const input: RuleInput = {
-    manifest: manifestFor(entry),
+    manifest: manifestFor(entry, cfg.dialects),
     model: parsed.json ?? { schemas: [] },
     positions,
     namingPack: loadNamingPack(packPath),
+    ...(cfg.stats ? { materials: { stats: cfg.stats } } : {}),
   };
-  const report = runRules(buildRegistry(ALL_RULES), loadDefaultChecks().checks, input);
+  const report = runRules(buildRegistry(ALL_RULES), loadDefaultChecks().checks, input, {
+    available: ["dsl", "stats"],
+  });
   return {
     findings: [...parsed.findings, ...report.findings].sort(compareFindings),
     parseOk: parsed.ok,
     unimplemented: report.unimplemented,
     errors: report.errors,
+    states: report.states,
   };
 }
 
 const hit = (r: FixtureRun, code: string) => r.findings.filter((f) => f.code === code);
 
 describe("夹具目录完整性（enabled 且已实现的规则逐条要有夹具）", () => {
-  it("30 条已实现规则都有 bad/good 两份夹具", () => {
+  it("38 条已实现规则都有 bad/good 两份夹具", () => {
     const { checks } = loadDefaultChecks();
     const codes = implementedCodes();
-    assert.deepEqual(codes.length, 30, `已实现规则应 30 条，实际 ${codes.length}`);
+    assert.deepEqual(codes.length, 38, `已实现规则应 38 条，实际 ${codes.length}`);
 
     const missing: string[] = [];
     for (const code of codes) {
@@ -104,7 +123,7 @@ describe("夹具目录完整性（enabled 且已实现的规则逐条要有夹�
     assert.deepEqual(missing, [], `缺夹具：${missing.join(", ")}`);
   });
 
-  it("CM/N3/XS 每组 ≥2 条规则，CV 仅 CV-004；DQ 组不做检查规则", () => {
+  it("CM/N3/XS/PH 每组 ≥2 条规则，CV 仅 CV-004；DQ 组不做检查规则", () => {
     const codes = implementedCodes();
     for (const g of M2_GROUPS) {
       const n = codes.filter((c) => c.startsWith(`${g}-`)).length;
@@ -113,6 +132,7 @@ describe("夹具目录完整性（enabled 且已实现的规则逐条要有夹�
     assert.equal(codes.filter((c) => c.startsWith("CM-")).length, 9);
     assert.equal(codes.filter((c) => c.startsWith("N3-")).length, 13);
     assert.equal(codes.filter((c) => c.startsWith("XS-")).length, 7);
+    assert.equal(codes.filter((c) => c.startsWith("PH-")).length, 8);
     assert.equal(codes.filter((c) => c.startsWith("DQ-")).length, 0);
     assert.equal(codes.filter((c) => c.startsWith("CV-")).length, 1);
   });
@@ -169,6 +189,32 @@ describe("判据来自配置，不是写死（D30）", () => {
     const { checks } = loadDefaultChecks();
     const def = checks.find((c) => c.code === "CM-002")!;
     assert.ok(typeof def.params.max_identifier_chars === "number", "CM-002 阈值必须来自 checks.default.yaml 的 params");
+  });
+});
+
+describe("缺输入降 unknown（D28 + 清单 K 节「无素材则 unknown」）", () => {
+  it("PH-001：未声明目标方言 → unknown，不报违规也不当通过", () => {
+    const r = runFixture(`${FIXTURES}/PH/PH-002`, "bad.dbml", undefined, {});
+    assert.equal(r.states["PH-001"], "unknown");
+    const hits = hit(r, "PH-001");
+    assert.equal(hits.length, 1, "未声明目标方言只出一条 unknown（不逐表刷）");
+    assert.equal(hits[0]!.severity, "unknown");
+    assert.match(hits[0]!.message, /未声明目标方言/);
+  });
+
+  it("PH-002 / PH-007：未声明目标方言 → 静默 unknown（不重复报，由 PH-001 统一报）", () => {
+    const r = runFixture(`${FIXTURES}/PH/PH-002`, "bad.dbml", undefined, {});
+    assert.equal(r.states["PH-002"], "unknown");
+    assert.equal(r.states["PH-007"], "unknown");
+    assert.deepEqual(hit(r, "PH-002"), [], "静默降级不出 finding");
+  });
+
+  it("PH-003 / PH-004：无统计素材 → 引擎按 needs 跳过并记 unknown（不猜查询模式与行数）", () => {
+    const r = runFixture(`${FIXTURES}/PH/PH-003`, "bad.dbml", undefined, {});
+    assert.equal(r.states["PH-003"], "unknown");
+    assert.equal(r.states["PH-004"], "unknown");
+    assert.deepEqual(hit(r, "PH-003"), []);
+    assert.equal(r.errors.length, 0);
   });
 });
 

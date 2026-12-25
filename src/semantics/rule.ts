@@ -35,6 +35,14 @@ export interface Materials {
   metrics?: { metric_code: string; name: string; process_id?: string }[];
   /** T4 归属表 */
   stewards?: { domain: string; owner?: string; steward?: string; custodian?: string }[];
+  /**
+   * 统计素材（Tier-1，`needs: [dsl, stats]`）：行数量级 + 高频查询模式。
+   * PH-003（缺索引，要查询模式）与 PH-004（大表无分区，要行数量级）用它；
+   * 缺失时这两条被引擎 skip 成 unknown（D28，不猜）。
+   */
+  stats?: {
+    tables?: { table: string; rows?: number; query_columns?: string[] }[];
+  };
 }
 
 export interface TdsSnapshot {

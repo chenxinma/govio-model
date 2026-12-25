@@ -178,6 +178,25 @@ export function candidateKeyNames(t: TableJson): string[] {
   return [...names].sort();
 }
 
+/**
+ * 声明的全部键/索引列（PK ∪ unique ∪ 普通 index），升序。
+ * PH-003（缺索引）与 PH-006（大字段进键/索引）判「这一列已经在键里」用。
+ */
+export function allIndexColumnNames(t: TableJson): string[] {
+  const names = new Set(candidateKeyNames(t));
+  for (const raw of t.indexes ?? []) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const cols = (raw as { columns?: unknown }).columns;
+    if (!Array.isArray(cols)) continue;
+    for (const col of cols) {
+      if (typeof col !== "object" || col === null) continue;
+      const v = (col as { value?: unknown }).value;
+      if (typeof v === "string" && v.length > 0) names.add(v);
+    }
+  }
+  return [...names].sort();
+}
+
 export function pkFields(t: TableJson): FieldJson[] {
   const names = new Set(pkNames(t));
   return (t.fields ?? []).filter((f) => names.has(f.name));

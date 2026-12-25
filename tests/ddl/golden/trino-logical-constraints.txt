@@ -1,0 +1,9 @@
+# Trino 逻辑约束（不强制落地；目标连接器：memory，未裁决仅标注）
+# 一级主体：PK / FK / UNIQUE / ENUM / identity。一期不出 WITH (...)，连接器属性与分区表达留二期（D32）。
+- [enum] public.(order_status) — 枚举 order_status 降 VARCHAR，取值清单（created,paid,closed）转逻辑约束
+- [identity] public.customer(id) — customer.id 的 increment 不落地（目标方言无 identity/sequence），装载侧生成
+- [index] public.customer(status) — customer(status) 的索引不落地（目标方言无 CREATE INDEX）
+- [primary_key] public.customer(id) — customer 的主键（id）不落地，转逻辑约束
+- [unique] public.customer(tenant_id,code) — customer(tenant_id,code) 的唯一约束不落地，转逻辑约束
+- [foreign_key] public.order_item(customer_id) — 外键 order_item(customer_id) → customer(id) 不落地，转逻辑约束
+- [primary_key] public.order_item(customer_id,seq_no) — order_item 的主键（customer_id,seq_no）不落地，转逻辑约束

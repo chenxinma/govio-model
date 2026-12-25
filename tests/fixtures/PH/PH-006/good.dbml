@@ -1,0 +1,13 @@
+// PH-006（good）：大字段存在但既不做键也不进索引 → 零误报
+Table document [
+  domain: "dms"
+] {
+  id varchar(64) [pk]
+  title varchar(200) [not null]
+  body text [not null]
+  summary varchar(500)
+
+  indexes {
+    title
+  }
+}
