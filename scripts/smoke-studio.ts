@@ -117,7 +117,16 @@ async function startServer(args: string[]): Promise<ChildProcess> {
   const child = spawn(
     process.execPath,
     [join(REPO_ROOT, "server", "serve.ts"), ...args],
-    { cwd: REPO_ROOT, stdio: ["ignore", "pipe", "pipe"] }
+    {
+      cwd: REPO_ROOT,
+      stdio: ["ignore", "pipe", "pipe"],
+      // 逆向走 stub govio-cli（CI 不连库/不碰凭据）；真实链路用默认 govio-cli
+      env: {
+        ...process.env,
+        GOVIO_CLI_STUB_SCRIPT:
+          process.env.GOVIO_CLI_STUB_SCRIPT ?? join(REPO_ROOT, "tests", "fixtures", "reverse", "govio-cli-stub.mjs"),
+      },
+    }
   );
   // 转发服务端 stderr：冒烟失败时能直接看到服务端视角（GOVIIO_DEBUG=1 加详）
   child.stderr?.on("data", (d: Buffer) => process.stderr.write(d));
@@ -378,6 +387,22 @@ async function main(): Promise<void> {
   if (!readFileSync(join(createdDir, "main.dbml"), "utf8").includes("smoke_item"))
     fail("逆向 draft 污染了磁盘（提议区不得落盘）");
   console.log(`✓ M6 逆向 → 画布：节点 ${revTables.join("/")}，FK 基数 unknown，evidence 可见，双向定位可用，磁盘未改`);
+
+  // 2.12) 逆向 UI 入口的服务端半边：ws reverse_source → reverse_result（提议区，不写盘）
+  c2.send({ type: "reverse_source", datasource: "shop", schema: "sales", tables: ["customers", "orders"], dialect: "postgres" });
+  const revMsg = await c2.next("reverse_result") as Extract<WSServerMessage, { type: "reverse_result" }>;
+  const revRes = revMsg.result;
+  if (!revRes.ok || !revRes.dsl) fail(`reverse_source 失败：${revRes.findings.map((f) => f.code + " " + f.message).join(";")}`);
+  if (revRes.path !== `models/${createdSlug}/reverse-shop.dbml`)
+    fail(`reverse_result.path 错：${revRes.path}`);
+  if (JSON.stringify(revRes.tables) !== JSON.stringify(["customers", "orders"]))
+    fail(`reverse_result.tables 错：${JSON.stringify(revRes.tables)}`);
+  if (revRes.evidence.length < 3) fail(`reverse_result.evidence 应 ≥ 3 条，实际 ${revRes.evidence.length}`);
+  if (revRes.proposals.length < 2) fail(`reverse_result.proposals 应 ≥ 2 条，实际 ${revRes.proposals.length}`);
+  if (!revRes.dsl.includes('"sales"."customers"') || !revRes.dsl.includes('"sales"."orders"'))
+    fail("reverse_result.dsl 缺表");
+  if (existsSync(join(createdDir, "reverse-shop.dbml"))) fail("reverse_source 不得写盘（提议区不进正式模型）");
+  console.log(`✓ 逆向 UI 入口：ws reverse_source → reverse_result（${revRes.tables.length} 表 / ${revRes.evidence.length} 证据 / 未写盘）`);
 
   await c2.close();
   cleanup();

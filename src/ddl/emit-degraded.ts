@@ -144,6 +144,16 @@ function incompatibleReason(physical: PhysicalModel, fk: PhysicalForeignKey): st
   const self = physical.tables.find((t) => t.schema === fk.schema && t.name === fk.table);
   const target = physical.tables.find((t) => t.schema === fk.refSchema && t.name === fk.refTable);
   if (!self || !target) return "外键目标表不在模型内";
+  // 被引用列必须是目标表的主键或唯一约束（DuckDB 建表时即校验；否则整份 DDL 报 Binder Error）
+  const refCols = [...fk.refColumns].sort();
+  const covers = (cols: readonly string[]): boolean =>
+    cols.length === refCols.length && [...cols].sort().every((c, i) => c === refCols[i]);
+  const uniqueTarget =
+    (target.primaryKey.length > 0 && covers(target.primaryKey)) ||
+    target.columns.some((c) => c.unique && covers([c.name])) ||
+    target.uniques.some((u) => covers(u));
+  if (!uniqueTarget)
+    return `被引用列不是主键或唯一约束（${fk.refTable}(${fk.refColumns.join(",")})）`;
   for (const [i, c] of fk.columns.entries()) {
     const ref = fk.refColumns[i];
     const a = self.columns.find((x) => x.name === c);

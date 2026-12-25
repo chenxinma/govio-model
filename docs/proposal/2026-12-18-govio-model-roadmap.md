@@ -659,7 +659,7 @@ scripts/verify-determinism.ts  # A1 判据的一半（已改为闭包感知，�
 | **G1** | **DuckDB 建表时即校验外键，且要求被引用表已存在**；不支持 `ALTER TABLE … ADD CONSTRAINT` | 外键必须先做**拓扑排序**再建表；**环（N3-007）无解** → 环上的外键降级为注释 + `degraded` 记录（`action: dropped`），否则整份 DDL 报错 | `emit-degraded.ts` 的 `orderTables()` + N3-007 夹具在 verify:ddl 中真实执行 |
 | **G2** | **DuckDB 拒绝类型不兼容的外键**（`int` 列引用 `bigint` 键 → `Binder Error`） | N3-006（类型不一致）这类**已被规则判为 error 的模型**仍要能生成可执行 DDL → 不兼容外键**降为逻辑约束**（`action: logical_only`），不让「模型有缺陷」变成「生成的 DDL 跑不起来」 | `incompatibleReason()`；N3-006 夹具在 verify:ddl 中执行 |
 | **G3** | DuckDB 的**默认 schema 是 `main`，而 DBML 默认是 `public`** | emit 侧把 `public` 映射为**不限定名**，其它 schema 先 `CREATE SCHEMA IF NOT EXISTS` 再限定引用（否则 `Catalog Error: Schema does not exist`） | `DUCKDB_PROFILE.qualify/preamble` + 一份跨 schema 夹具（N3-005）真实执行 |
-| **G4** | `@dbml/core` 的 **postgres 导出其实有列级 `COMMENT`**（`COMMENT ON COLUMN`），spec §7 原写「postgres 无列级 COMMENT」**与实测不符** | F4 的 note 映射在 pg 上同样生效（不是只对 mysql/oracle）；spec §7 该句应在下次修订时改正 | `tests/ddl/ddl.test.ts` F4 组的三方言断言 |
+| **G4** | `@dbml/core` 的 **postgres 导出其实有列级 `COMMENT`**（`COMMENT ON COLUMN`），spec §7 原写「postgres 无列级 COMMENT」**与实测不符** | F4 的 note 映射在 pg 上同样生效（不是只对 mysql/oracle）；**2026-12-25 已修订 spec §7 更正** | `tests/ddl/ddl.test.ts` F4 组的三方言断言 |
 | **G5** | **note 回写必须复位**：`ModelExporter` 读的就是 `field.note`，写回后不还原会污染同一 `database` 的后续导出（json / 其它方言） | `emitDdl` 用 `try/finally` 复位；同输入第二次导出仍幂等 | 同上「note 回写会复位」一条 |
 | **G6** | 枚举列的 `type_name` 就是 **Enum 名**（`order_status`），与基类型混在同一字段里；`field.type.args` 与 `type_name` 双份参数（F9） | 类型映射必须**先查 Enum 表**再查类型表，否则 enum 会被当自定义类型透传；`varchar(32)` → base `varchar` + args `32` | `lower()` + 「枚举列的 enumValues 来自 Enum 声明」「F9」两条测试 |
 | **G7** | **PH-001 与 DDL emitter 共用同一份数据**（trino 逻辑约束清单）：`trinoLogicalConstraints(lower(model))` | 说明书/规则/DDL 三处不会出现「一个说降级了、一个说没降级」 | `ph.ts` PH-001 直接 import `ddl/trino.ts` |
@@ -692,8 +692,8 @@ tests/fixtures/PH/PH-00x/      # 8 对夹具（部分带 fixture.json：目标�
 | **J3** | PH-003/004 的**统计素材**只有内存形状（`Materials.stats`） | 尚未有 T1–T4 模板与文件加载器（属 M3 素材范围）。当前缺素材一律 `skip → unknown`（D28），不猜查询模式与行数 |
 | **J4** | **PH-002 未共用 emitter 的降级记录** | PH-001 共用 trino 逻辑约束清单，但 PH-002 是「读 increment + targets」直接判（等价于 duckdb emitter 的改写条件）。若二期要「规则 = emitter 的唯一真源」，把 duckdb 的 identity 记录也导成规则输入 |
 | **J5** | **DBML 的 `checks`（CHECK 约束）未建模** | 实测 json 里只有 `checkIds`，我们的模型不声明 check；五方言 DDL 的 CHECK 生成留待需要时补（spec §7 表里对 pg/mysql/oracle 的 CHECK 走原生导出，已覆盖） |
-| **J6** | **trino DDL 未做真实语法校验** | 只做 golden + 黑名单（无 Trino 实例、无连接器，D32 一期不出 `WITH`）。要真验需 owner 定连接器 + 一个可连的 Trino（或 trino-cli `--execute` 干跑） |
-| **J7** | **spec §7 一句与实测不符**（G4：postgres 有列级 COMMENT） | 已在本节记录，**未改 spec**（避免同时改动 A6 golden 与 docs 守护）；下次文档修订时一并改 |
+| **J6** | **trino DDL 未做真实语法校验** | 只做 golden + 黑名单（无 Trino 实例、无连接器，D32 一期不出 `WITH`）。**owner 2026-12-25 裁决：按当前情况暂不做 trino DDL 后续深入验证**；待二期定下连接器后再做真实校验 |
+| **J7** | **spec §7 一句与实测不符**（G4：postgres 有列级 COMMENT） | ✅ **2026-12-25 已修订 spec §7**：明确 **mysql / postgres / oracle 三方言都导出列及列级 COMMENT**（postgres 同样有 `COMMENT ON COLUMN`）；`definition` 等治理定义由 `ddl/` emit 前映射为 `note` 使其进 COMMENT，且导出后复位（G5） |
 | **J8** | 未做（范围外） | Star/DV lowering（D27/D29）、Oracle/Trino 二期特性、分区/分桶 DDL（D32）、M3 素材与 M6 逆向（不属于 M4） |
 
 ## 19. M6 实测记录（2026-12-25，逆向 + 画布 + Agent 技能）
@@ -777,7 +777,7 @@ package.json                              # verify 链加 verify:a3 / verify:a5
 | H2 | **矩阵视图**（业务过程 × 实体/表） | ⏸ 按 §7 裁剪线第 4 行延后：说明书第 2 节表格已可出；`verify:a5` 显式声明不阻塞 |
 | H3 | 画布 → DSL 写回 | ❌ 不做（D26） |
 | H4 | 逆向的 `observe explore` 值重叠证据进主链 | ⏸ 只做了 stub 接口与台账形状：名称相似候选需要先按表加载**数据**（成本高、且要碰真实数据），一期主链只回填 `information_schema` 的 FK/表证据；RV-002 判据本身已实现并有夹具 |
-| H5 | Studio 逆向的 **UI 按钮** | ⏸ 未做：入口是 Agent 工具（`govio_reverse_source`）+ ws `check` 预览（smoke 已断言）。原因：逆向需要「选数据源 + 选表」两段交互，一期先用 Agent 承载，避免为它加一个半成品 modal |
+| H5 | Studio 逆向的 **UI 按钮** | ✅ 2026-12-25 补：TopBar「从数据源逆向…」→ `ReverseSourceModal`（选数据源/schema/表/方言）→ ws `reverse_source` → 服务端只读 govio-cli 逆向 → `reverse_result` 预览证据/提议/findings →「放入编辑器（提议区）」作为未保存 draft，不写盘；`smoke-studio` 增加 ws 逆向断言 |
 | H6 | RV-005 的真数据输入 | ⏸ 走 stub graph 快照（D28）；M7 接 TDS 后自然生效 |
 | H7 | 复合外键配对 | ⚠️ `constraint_column_usage` 不保证与 `key_column_usage` 同序，复合 FK 可能配错列（代码里已留 `shortcut:` 注释）；单列 FK（绝大多数）无影响 |
 | H8 | `verify:web` 的环境前置 | ⚠️ 新建 worktree 里 `web/node_modules` 不存在 → 需先 `npm --prefix web install`（非代码问题，已在本轮补跑） |

@@ -19,6 +19,9 @@ import { collectSources, parseModel } from "../src/dsl/parse.ts";
 import { buildPositions, toAnchorSet } from "../src/dsl/positions.ts";
 import type { AnchorSet } from "../src/dsl/positions.ts";
 import { checkProject } from "../src/semantics/engine.ts";
+import { ALL_RULES } from "../src/semantics/rules/index.ts";
+
+const MODEL_SCOPE = new Set(ALL_RULES.filter((r) => r.scope === "model").map((r) => r.code));
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const ENTRY = "models/sample/main.dbml";
@@ -68,7 +71,10 @@ ok(tableAtLine(anchors, ENTRY, 1) === null, "非表块行（第 1 行 use 语句
 
 // ---- 3) 诊断 → 节点（真实 findings，含缺失型 / unknown 类）----
 const project = checkProject({ manifestPath: "models/sample/model.yaml" });
-const inSource = project.findings.filter((f) => f.code !== "CFG-034" && f.code !== "CFG-036" && !f.path.endsWith("model.yaml"));
+// 模型级规则（如 PH-001 目标方言）本来就无节点可钉；A5 只要求构件级 finding 能被钉住
+const inSource = project.findings.filter(
+  (f) => f.code !== "CFG-034" && f.code !== "CFG-036" && !f.path.endsWith("model.yaml") && !MODEL_SCOPE.has(f.code)
+);
 const pinned = inSource.map((f) => ({ f, table: tableOfFinding(anchors, f) }));
 const unpinned = pinned.filter((p) => p.table === null);
 ok(pinned.length > 0, "真实 findings 可逐条尝试钉节点", `${pinned.length} 条`);

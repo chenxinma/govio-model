@@ -1046,6 +1046,19 @@ button {
 .modal-textarea:focus {
   outline: 1px solid var(--color-hairline-strong);
 }
+.modal-input {
+  width: 100%;
+  background: var(--color-surface-card);
+  color: var(--color-ink);
+  border: 1px solid var(--color-surface-strong);
+  border-radius: var(--radius-sm);
+  padding: var(--space-xs) var(--space-sm);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+.modal-input:focus {
+  outline: 1px solid var(--color-hairline-strong);
+}
 .field {
   display: flex;
   flex-direction: column;

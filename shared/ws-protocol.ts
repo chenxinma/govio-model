@@ -126,6 +126,22 @@ export type WSChatHistoryItem =
   | { kind: "assistant"; text: string }
   | { kind: "tool"; name: string; status?: "success" | "failure" };
 
+/** 逆向数据源 modal（TopBar「从数据源逆向…」）的提议区结果；不写盘 */
+export interface WSReverseResult {
+  ok: boolean;
+  datasource: string;
+  schema: string;
+  /** 提议区文件路径（工程相对）；放入编辑器时作为未保存 draft 的 key */
+  path: string;
+  /** 提议区 DBML（ok 时） */
+  dsl?: string;
+  tables: string[];
+  evidence: { kind: string; subject: string; confidence: number }[];
+  proposals: { id: string; kind: string; subject: string; evidence: string; confidence: number }[];
+  rewrites: { table: string; field: string; before: string; after: string }[];
+  findings: Finding[];
+}
+
 export type WSClientMessage =
   | { type: "hello" }
   | { type: "check"; drafts: Record<string, string> }
@@ -138,7 +154,8 @@ export type WSClientMessage =
   | { type: "export_report"; kind: "design-doc" | "scorecard"; drafts?: Record<string, string> }
   | { type: "project_list" }
   | { type: "project_create"; name: string; entry: string; source: NewProjectSource }
-  | { type: "project_open"; dir: string };
+  | { type: "project_open"; dir: string }
+  | { type: "reverse_source"; datasource: string; schema?: string; tables?: string[]; dialect?: string };
 
 export type WSServerMessage =
   | {
@@ -174,4 +191,5 @@ export type WSServerMessage =
   | { type: "chat_cleared" }
   | { type: "available_models"; models: WSModelOption[]; current?: { provider: string; modelId: string } }
   | { type: "model_set"; provider: string; modelId: string }
-  | { type: "report_exported"; kind: "design-doc" | "scorecard"; model: string; text: string };
+  | { type: "report_exported"; kind: "design-doc" | "scorecard"; model: string; text: string }
+  | { type: "reverse_result"; result: WSReverseResult };

@@ -107,15 +107,6 @@ function runFixture(dir: string, file: string, packOverride?: string, config?: F
   const packPath = packOverride ?? (existsSync(join(ROOT, dir, "pack.yaml")) ? join(ROOT, dir, "pack.yaml") : DEFAULT_PACK);
   // RV 组需要逆向输入（needs: [dsl, reverse]）；其余组维持默认的「编辑时只跑 dsl」（D28）
   const reverseFixture = dir.includes(`/RV/`) ? (reverseFixtureOf(dir, file) ?? {}) : undefined;
-  const available: Needs[] = reverseFixture
-    // 图谱与 TDS 走同一条标准结构中转（D33）：图谱快照可用即视为该通道可用
-    ? ["dsl", "reverse", ...(reverseFixture.graph ? (["graph", "tds"] as const) : [])]
-    : ["dsl"];
-  const input: RuleInput = {
-    manifest: manifestFor(entry, cfg.dialects),
-    model: parsed.json ?? { schemas: [] },
-    positions,
-    namingPack: loadNamingPack(packPath),
   const available: Needs[] = ["dsl", "stats"];
   if (reverseFixture) {
     available.push("reverse");

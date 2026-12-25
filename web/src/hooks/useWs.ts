@@ -131,6 +131,9 @@ function dispatch(msg: WSServerMessage): void {
       else downloadText(`${safe}-design-doc.md`, msg.text, "text/markdown");
       break;
     }
+    case "reverse_result":
+      store.setReverseResult(msg.result);
+      break;
     // 其余消息类型（thinking_delta / message_end）本期不渲染：容忍未知
     default:
       break;

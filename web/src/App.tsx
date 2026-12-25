@@ -7,6 +7,7 @@ import { DslPane } from "./components/DslPane.tsx";
 import { NewProjectModal } from "./components/NewProjectModal.tsx";
 import { PasteDbmlModal } from "./components/PasteDbmlModal.tsx";
 import { ProjectSettings } from "./components/ProjectSettings.tsx";
+import { ReverseSourceModal } from "./components/ReverseSourceModal.tsx";
 import { Splitter, MIN_DSL_WIDTH } from "./components/Splitter.tsx";
 import { TopBar } from "./components/TopBar.tsx";
 import { WelcomeScreen } from "./components/WelcomeScreen.tsx";
@@ -27,6 +28,7 @@ export default function App() {
   const newProjectOpen = useStore((s) => s.newProjectOpen);
   const settingsOpen = useStore((s) => s.settingsOpen);
   const pasteOpen = useStore((s) => s.pasteOpen);
+  const reverseOpen = useStore((s) => s.reverseOpen);
   // 当前宽度 = 最小宽度；拖分隔条或方向键调整，clamp 到 [MIN, 视口 50%]
   const [dslWidth, setDslWidth] = useState(MIN_DSL_WIDTH);
   const resize = useCallback((delta: number): void => {
@@ -81,6 +83,7 @@ export default function App() {
         {newProjectOpen && <NewProjectModal />}
         {settingsOpen && <ProjectSettings />}
         {pasteOpen && <PasteDbmlModal />}
+        {reverseOpen && <ReverseSourceModal />}
       </div>
     );
   }
@@ -106,6 +109,7 @@ export default function App() {
       {newProjectOpen && <NewProjectModal />}
       {settingsOpen && <ProjectSettings />}
       {pasteOpen && <PasteDbmlModal />}
+      {reverseOpen && <ReverseSourceModal />}
     </div>
   );
 }

@@ -16,7 +16,7 @@
  */
 import type { IncomingMessage, Server } from "node:http";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { phase1Keys } from "../src/dsl/metadata.ts";
@@ -31,6 +31,10 @@ import { checkProject } from "../src/semantics/engine.ts";
 import { renderDesignDoc } from "../src/docs/design-doc.ts";
 import { evaluateScoreGate, renderScorecardJson } from "../src/scorecard/scorecard.ts";
 import { buildGovioTools } from "./tools.ts";
+import { runnerFromEnv } from "../src/reverse/cli.ts";
+import type { CliRunner } from "../src/reverse/cli.ts";
+import { reverseSource } from "../src/reverse/pipeline.ts";
+import type { ReverseDialect } from "../src/reverse/pipeline.ts";
 import {
   archiveProjectHistory, currentSessionModel, getOrCreateSession, getSession, listAvailableModels,
   loadProjectHistory, resetSession, setSessionModel,
@@ -47,6 +51,8 @@ export interface SetupWebSocketOptions {
    * 销毁它 = HMR 断连 → vite client 重连后整页刷新 → 死循环（实测踩过）。
    */
   destroyForeignUpgrades?: boolean;
+  /** 逆向用的 govio-cli 通道（逆向 modal 与 Agent 工具共用；缺省 runnerFromEnv） */
+  reverseRunner?: () => CliRunner;
 }
 
 /** 单色会话状态：当前工程 + 最近一次 check 的 drafts（工具提案以它为基底） */
@@ -153,6 +159,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
       return runCheck(p, drafts);
     },
     pushProposal: (proposal) => broadcast({ type: "proposal", proposal }),
+    ...(opts.reverseRunner ? { reverseRunner: opts.reverseRunner } : {}),
   });
 
   /** 会话事件 → 广播；会话每次重建（切换工程）重新订阅，旧会话先退订 */
@@ -375,6 +382,72 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
               });
             }
           })();
+          break;
+        }
+        case "reverse_source": {
+          const p = state.project;
+          if (!p) {
+            sendProjectError(ws, new ProjectError("PROJECT_NONE", "当前没有打开的工程"), "PROJECT_NONE");
+            break;
+          }
+          const datasource = typeof msg.datasource === "string" ? msg.datasource.trim() : "";
+          if (datasource === "") {
+            send(ws, { type: "error", message: "reverse_source 需要 datasource" });
+            break;
+          }
+          const dialectValues: readonly ReverseDialect[] = ["postgres", "mysql", "oracle", "snowflake"];
+          const dialect = dialectValues.find((d) => d === msg.dialect);
+          const schema = typeof msg.schema === "string" && msg.schema.trim() !== "" ? msg.schema.trim() : undefined;
+          const tables = Array.isArray(msg.tables)
+            ? msg.tables.filter((t): t is string => typeof t === "string" && t.trim() !== "").map((t) => t.trim())
+            : [];
+          try {
+            const rel = relative(REPO_ROOT, p.dir).split("\\").join("/");
+            const relDir = rel === "" || rel.startsWith("..") ? "" : rel + "/";
+            const result = reverseSource({
+              runner: opts.reverseRunner ? opts.reverseRunner() : runnerFromEnv(),
+              datasource,
+              ...(schema !== undefined ? { schema } : {}),
+              tables,
+              ...(dialect !== undefined ? { dialect } : {}),
+              proposalPath: `${relDir}reverse-${datasource}.dbml`,
+            });
+            send(ws, {
+              type: "reverse_result",
+              result: {
+                ok: result.ok,
+                datasource: result.datasource,
+                schema: result.schema,
+                path: result.path,
+                ...(result.ok ? { dsl: result.dsl } : {}),
+                tables: result.tables.map((t) => t.name),
+                evidence: result.evidence.map((e) => ({
+                  kind: e.kind,
+                  subject: e.subject,
+                  confidence: e.confidence,
+                })),
+                proposals: result.proposals.map((x) => ({
+                  id: x.id,
+                  kind: x.kind,
+                  subject: x.subject,
+                  evidence: x.evidence,
+                  confidence: x.confidence,
+                })),
+                rewrites: result.rewrites.map((w) => ({
+                  table: w.table,
+                  field: w.field,
+                  before: w.before,
+                  after: w.after,
+                })),
+                findings: result.findings,
+              },
+            });
+          } catch (e) {
+            send(ws, {
+              type: "error",
+              message: `逆向失败：${e instanceof Error ? e.message : String(e)}`,
+            });
+          }
           break;
         }
         case "export_report": {

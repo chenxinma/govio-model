@@ -28,6 +28,7 @@ export function TopBar() {
   const pendingProject = useStore((s) => s.pendingProject);
   const setNewProjectOpen = useStore((s) => s.setNewProjectOpen);
   const setSettingsOpen = useStore((s) => s.setSettingsOpen);
+  const setReverseOpen = useStore((s) => s.setReverseOpen);
   const beginProject = useStore((s) => s.beginProject);
   const clearProjectError = useStore((s) => s.clearProjectError);
   const toggleFindingsFilter = useStore((s) => s.toggleFindingsFilter);
@@ -111,6 +112,17 @@ export function TopBar() {
               }}
             >
               工程设置…
+            </button>
+            <button
+              type="button"
+              className="project-menu-item"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                setReverseOpen(true);
+              }}
+            >
+              从数据源逆向…
             </button>
             <button
               type="button"

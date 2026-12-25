@@ -24,6 +24,7 @@ import type {
   WSCheckResult,
   WSModelOption,
   WSProposal,
+  WSReverseResult,
   WSServerMessage,
 } from "../../shared/ws-protocol.ts";
 import { newDbmlFileText, tableTemplate } from "./prompts.ts";
@@ -138,6 +139,9 @@ interface AppState {
   newProjectOpen: boolean;
   settingsOpen: boolean;
   pasteOpen: boolean;
+  /** 逆向数据源 modal 开关与最近一次结果（提议区，不写盘） */
+  reverseOpen: boolean;
+  reverseResult: WSReverseResult | null;
   /** 填入 chat 输入框 + 聚焦（CTA / 示例 prompt 共用；seq 自增保证重复点击也生效） */
   chatSeed: ChatSeed | null;
   /** 聚焦 DSL 编辑器（seq 自增） */
@@ -189,6 +193,8 @@ interface AppState {
   setNewProjectOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setPasteOpen: (open: boolean) => void;
+  setReverseOpen: (open: boolean) => void;
+  setReverseResult: (result: WSReverseResult | null) => void;
   toggleFindingsFilter: (sev: Severity) => void;
   setFindingsFilter: (sev: Severity | null) => void;
   setManifestDraft: (text: string) => void;
@@ -213,6 +219,7 @@ function resetProjectState() {
     agentStatus: "idle" as AgentStatus,
     agentStatusMessage: undefined as string | undefined,
     locate: null as LocateRequest | null,
+    reverseResult: null as WSReverseResult | null,
     chatSeed: null as ChatSeed | null,
     cursor: null as { path: string; line: number } | null,
     canvasView: "logical" as CanvasView,
@@ -262,6 +269,8 @@ export const useStore = create<AppState>()((set, get) => ({
   newProjectOpen: false,
   settingsOpen: false,
   pasteOpen: false,
+  reverseOpen: false,
+  reverseResult: null,
   chatSeed: null,
   editorFocusSeq: 0,
 
@@ -338,6 +347,8 @@ export const useStore = create<AppState>()((set, get) => ({
       manifestJustSaved: false,
       newProjectOpen: false,
       pasteOpen: false,
+      reverseOpen: false,
+      reverseResult: null,
       chat: (msg.chatHistory ?? []).map((h): ChatItem => h),
       ...(msg.model !== undefined ? { selectedModel: msg.model } : {}),
     });
@@ -495,6 +506,8 @@ export const useStore = create<AppState>()((set, get) => ({
   setNewProjectOpen: (open) => set({ newProjectOpen: open, projectError: null }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setPasteOpen: (open) => set({ pasteOpen: open }),
+  setReverseOpen: (open) => set({ reverseOpen: open, ...(open ? {} : { reverseResult: null }) }),
+  setReverseResult: (result) => set({ reverseResult: result }),
 
   setCursor: (cursor) => set({ cursor }),
   setCanvasView: (view) => set({ canvasView: view }),

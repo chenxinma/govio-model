@@ -318,9 +318,9 @@ observe info（选数据源与表）
 
 | 方言 | 路径 | 约束支持 | 依据 | 工作量 |
 |---|---|---|---|---|
-| postgres | DBML `ModelExporter` 原生 | PK/FK/UNIQUE/CHECK/ENUM(`CREATE TYPE`)/identity/COMMENT | 实测导出成功 | 0 |
-| mysql | DBML 原生 | 同上（ENUM 内联、`AUTO_INCREMENT`、保留 `COMMENT`） | 实测导出成功 | 0 |
-| oracle | DBML 原生 | ENUM 降级 `CHECK IN`、`GENERATED AS IDENTITY` | 实测导出成功 | 0 |
+| postgres | DBML `ModelExporter` 原生 | PK/FK/UNIQUE/CHECK/ENUM(`CREATE TYPE`)/identity/COMMENT | 实测导出成功；**列及列级 COMMENT 均导出**（`COMMENT ON COLUMN`，G4 实测更正） | 0 |
+| mysql | DBML 原生 | 同上（ENUM 内联、`AUTO_INCREMENT`、保留 `COMMENT`） | 实测导出成功；**列及列级 COMMENT 均导出**（内联 `COMMENT '…'`） | 0 |
+| oracle | DBML 原生 | ENUM 降级 `CHECK IN`、`GENERATED AS IDENTITY`、`COMMENT ON COLUMN` | 实测导出成功；**列及列级 COMMENT 均导出** | 0 |
 | **duckdb** | **物理 model → 自研 emitter（emit-from-model，D25）**，与 trino 共用降级骨架 | ✅ PK（单列/复合）、FK、UNIQUE、CHECK、NOT NULL、DEFAULT、`CREATE TYPE … AS ENUM`、`CREATE SEQUENCE`+`DEFAULT nextval()`、`CREATE INDEX`、`COMMENT ON`、VARCHAR(n)/DECIMAL/TIMESTAMP/BOOLEAN/UUID<br>❌ `SERIAL`、`AUTO_INCREMENT`、`GENERATED … AS IDENTITY` | 本机 DuckDB **v1.5.6** 逐条执行验证 | 中 |
 | **trino** | **物理 model → 自研降级 emitter（emit-from-model，D25）** | ✅ 列 `NOT NULL`/`DEFAULT`（484 起，依连接器）/`COMMENT`、表 `COMMENT`/`WITH (…)`<br>❌ **无 PK/FK/UNIQUE/CHECK/INDEX/ENUM/SEQUENCE** | Trino 484 语法；`node-sql-parser` 的 trino 生成器**不可用**（实测原样输出 PK/REFERENCES/ENUM/INDEX/nextval，且解析不了带 `WITH` 的真实 DDL） | 中 |
 
@@ -329,7 +329,7 @@ observe info（选数据源与表）
 **Trino 原则**：模型里的 PK/FK/唯一性/枚举**不丢**，改为**「逻辑约束」**——DDL 不落地，但在说明书「Trino 逻辑约束（不强制）」章节完整列出。**一期不出 `WITH (...)` 连接器属性（D32 已确认；目标连接器 iceberg/hive/memory 在 M4 前定）**。
 **DuckDB 自检**：生成的 DuckDB DDL 在**内存 DuckDB** 执行一遍做自检（不连业务库、不碰凭据，不破坏安全边界）→ 验收判据 A2；**自检进 CI（D34 已结案：CI 用 `@duckdb/node-api` 或 wasm）**。
 
-**COMMENT 映射缺口（M0 实测 13.1.1，契约测试 A6-2 已钉）**：DBML 导出时**只有原生 `note` 会进 DDL 的 `COMMENT`**（mysql 内联 `COMMENT '…'`、oracle `COMMENT ON COLUMN`、postgres 无列级 COMMENT）；**自定义 metadata（如 `definition`）完全不出现在 DDL 里**。→ `ddl/` 必须在 emit 前显式把 `definition`（以及企业选定的其他键）映射为 `note`，否则说明书里有定义、落库后全无注释，治理信息在物理层丢失。
+**COMMENT 映射事实与缺口（M0 实测 + M4 实测更正，契约测试 A6-2 与 tests/ddl 已钉）**：DBML 导出时**只有原生 `note` 会进 DDL 的 `COMMENT`**；**postgres / mysql / oracle 三个原生方言都会导出列级 COMMENT**（mysql 内联 `COMMENT '…'`、oracle `COMMENT ON COLUMN`、**postgres 同样有 `COMMENT ON COLUMN`**——v1.1 前原文曾写「postgres 无列级 COMMENT」，G4 实测证明有误，已更正）；**自定义 metadata（如 `definition`）不会自动出现在 DDL 里**。→ `ddl/` 必须在 emit 前显式把 `definition`（以及企业选定的其他键）映射为 `note`，使 **mysql / postgres / oracle 三方言的列级 COMMENT 都带上治理定义**，否则说明书里有定义、落库后全无注释，治理信息在物理层丢失；导出后必须复位 `note` 避免污染后续导出（G5）。
 
 ---
 
