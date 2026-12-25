@@ -1,0 +1,5 @@
+// CM-002（bad）：表名超过 63 字符 → error
+
+Table customer_profile_customer_profile_customer_profile_customer_profile_cu {
+  id bigint [pk, definition: "主键"]
+}

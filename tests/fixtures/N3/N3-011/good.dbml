@@ -1,0 +1,14 @@
+// N3-011（good）：合规样本，本码零命中
+
+Table product {
+  id bigint [pk]
+}
+Table customer {
+  id bigint [pk]
+}
+Table customer_product {
+  product_id bigint [pk]
+  customer_id bigint [pk]
+}
+Ref: product.id < customer_product.product_id
+Ref: customer.id < customer_product.customer_id

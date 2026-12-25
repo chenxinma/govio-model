@@ -1,0 +1,18 @@
+// XS-009（bad）：同一 code_set 两处允许值不同 → error
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+  status varchar(20) [definition: "状态", code_set: "CS_STATUS", allowed_values: "active,churned"]
+}
+Table orders [
+  layer: "source",
+  kind: "entity",
+  domain: "order"
+] {
+  id bigint [pk, definition: "主键"]
+  status varchar(20) [definition: "状态", code_set: "CS_STATUS", allowed_values: "active,churned,frozen"]
+}

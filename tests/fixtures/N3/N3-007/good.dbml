@@ -1,0 +1,10 @@
+// N3-007（good）：合规样本，本码零命中
+
+Table a {
+  id bigint [pk]
+}
+Table b {
+  id bigint [pk]
+  a_id bigint
+}
+Ref: a.id < b.a_id

@@ -1,0 +1,18 @@
+// XS-009（good）：合规样本，本码零命中
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+  status varchar(20) [definition: "状态", code_set: "CS_STATUS", allowed_values: "active,churned" ]
+}
+Table orders [
+  layer: "source",
+  kind: "entity",
+  domain: "order"
+] {
+  id bigint [pk, definition: "主键"]
+  status varchar(20) [definition: "状态", code_set: "CS_STATUS", allowed_values: "churned,active"]
+}

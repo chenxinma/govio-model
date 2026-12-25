@@ -1,0 +1,7 @@
+// CV-009（bad）：TableGroup 声明了主题域却没有任何表 → info
+
+Table customer {
+  id bigint [pk, definition: "主键"]
+}
+TableGroup customer_domain {
+}

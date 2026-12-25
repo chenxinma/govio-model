@@ -9,7 +9,7 @@
  * 定位纪律（F7）：表级规则要报字段问题时，用 `ctx.positions.field(...)` 取字段的真实行列，
  * 而不是笼统钉在表头上 —— 否则 PR 行内评论（A7）指不到具体那一行。
  */
-import { note, ok, unknown, violation, violations } from "../rule.ts";
+import { note, ok, paramNumber, unknown, violation, violations } from "../rule.ts";
 import type { FieldCtx, RuleDefinition, RuleResult, TableCtx, ModelCtx } from "../rule.ts";
 import {
   blacklistHit, caseProblem, expectedPrefix, forbiddenUsage, identifierProblem,
@@ -54,7 +54,8 @@ const CM002: RuleDefinition = {
   code: "CM-002",
   scope: "table",
   run: (ctx: TableCtx) => {
-    const max = ctx.namingPack.max_identifier_chars;
+    // 阈值以 checks.default.yaml 的 params 为真源（D30），规范包同名字段只作兜底
+    const max = paramNumber(ctx, "max_identifier_chars", ctx.namingPack.max_identifier_chars);
     return eachName(ctx, (name, at) =>
       name.length > max
         ? violation(`名称 "${name}" 长 ${name.length} 字符，超过上限 ${max}（取最严方言 PG=63；MySQL=64、Oracle=128）`, at)

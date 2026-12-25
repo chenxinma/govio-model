@@ -1,0 +1,13 @@
+// N3-014（good）：合规样本，本码零命中
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  dependencies: "id>name+city+region"
+] {
+  id bigint [pk]
+  name varchar(100) [definition: "名称"]
+  city varchar(50) [definition: "城市"]
+  region varchar(50) [definition: "大区"]
+}

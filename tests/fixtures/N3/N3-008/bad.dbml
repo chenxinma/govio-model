@@ -1,0 +1,7 @@
+// N3-008（bad）：自引用但无层级/终止说明 → warn
+
+Table product_category {
+  id bigint [pk]
+  parent_id bigint
+}
+Ref: product_category.id < product_category.parent_id

@@ -19,7 +19,7 @@
   "scripts": {
     "test": "node --test \"tests/**/*.test.mjs\" \"tests/**/*.test.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
-    "verify": "npm run verify:catalog && npm run verify:types && npm run verify:a6 && npm run verify:dsl && npm run verify:semantics && npm run verify:project && npm run verify:determinism && npm run verify:studio && npm run verify:web",
+    "verify": "npm run verify:catalog && npm run verify:types && npm run verify:a6 && npm run verify:dsl && npm run verify:semantics && npm run verify:fixtures && npm run verify:project && npm run verify:determinism && npm run verify:studio && npm run verify:web",
     "verify:studio": "node scripts/smoke-studio.ts",
   "verify:web": "npm --prefix web run typecheck",
     "verify:catalog": "node scripts/check-docs.cjs",
@@ -28,6 +28,7 @@
     "verify:a6": "node --test \"tests/contracts/dbml-core.test.mjs\"",
     "verify:dsl": "node --test \"tests/dsl/dsl.test.ts\" \"tests/dsl/metadata.test.ts\"",
     "verify:semantics": "node --test \"tests/semantics/checks.test.ts\" \"tests/semantics/engine.test.ts\"",
+    "verify:fixtures": "node --test \"tests/semantics/fixtures.test.ts\" \"tests/semantics/report-format.test.ts\"",
     "verify:determinism": "node scripts/verify-determinism.ts",
     "dev": "npm --prefix web run dev",
     "dev:server": "node server/serve.ts --port 5175",

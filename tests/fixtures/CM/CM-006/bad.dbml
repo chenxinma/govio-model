@@ -1,0 +1,5 @@
+// CM-006（bad）：表与列既无 definition 也无 Note → warn
+
+Table customer {
+  id bigint [pk]
+}

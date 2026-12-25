@@ -1,0 +1,11 @@
+// N3-013（good）：合规样本，本码零命中
+
+Table region [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  dependencies: "id>code"
+] {
+  id bigint [pk]
+  code varchar(10) [definition: "大区编码"]
+}

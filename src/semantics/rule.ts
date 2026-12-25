@@ -51,6 +51,8 @@ export interface RuleInput {
   model: ModelJson;
   positions: PositionIndex;
   namingPack: NamingPack;
+  /** 当前规则的 yaml params（D30：阈值唯一真源在 checks.default.yaml） */
+  params?: Record<string, unknown>;
   /** 缺省 = 不可用；规则必须显式判 undefined 并降 unknown */
   materials?: Materials;
   tds?: TdsSnapshot;
@@ -159,6 +161,27 @@ export function violation(message: string, at?: RuleAt, severity?: Severity): Ru
 /** 证据不足：降 unknown，进人工确认清单，不阻塞（清单 §0 三态通则） */
 export function unknown(message: string, at?: RuleAt): RuleResult {
   return { state: "unknown", findings: [{ message, ...at, severity: "unknown" }] };
+}
+
+/**
+ * 证据不足但不另出 finding：状态记 unknown，可见的 unknown 由专门的规则报（如 N3-014 统一报 FD 未声明）。
+ * 用于「同一缺口已被另一条规则报过」的从规则，避免一条缺口刷出三条 unknown。
+ */
+export function unknownSilent(): RuleResult {
+  return { state: "unknown", findings: [] };
+}
+
+// ---- yaml params 读取（阈值不在代码里写死，D30）----
+
+export function paramNumber(ctx: RuleInput, key: string, dflt: number): number {
+  const v = ctx.params?.[key];
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : dflt;
+}
+
+export function paramStrings(ctx: RuleInput, key: string): string[] {
+  const v = ctx.params?.[key];
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 }
 
 /** 多条结果合并（模型级规则常在多对象上命中）：conflict > unknown > consistent */
@@ -323,6 +346,7 @@ export function runRules(
         case "model": {
           const ctx: ModelCtx = {
             ...input,
+            params: def.params,
             tables,
             refs,
             table: (name: string) => tables.find((t) => t.name === name),
@@ -334,7 +358,7 @@ export function runRules(
           let sawAny = false;
           for (const table of tables) {
             sawAny = true;
-            const ctx: TableCtx = { ...input, table, ...accessors(metaOf(table.metadata)) };
+            const ctx: TableCtx = { ...input, params: def.params, table, ...accessors(metaOf(table.metadata)) };
             push(rule.run(ctx), tableAnchor(input, table.name), def);
           }
           if (!sawAny) states[def.code] = mergeState(states[def.code], "consistent");
@@ -347,6 +371,7 @@ export function runRules(
               const fAcc = accessors(metaOf(field.metadata));
               const ctx: FieldCtx = {
                 ...input,
+                params: def.params,
                 table,
                 field,
                 ...tAcc,
@@ -368,6 +393,7 @@ export function runRules(
             const rAcc = accessors(metaOf(ref.metadata));
             const ctx: RefCtx = {
               ...input,
+              params: def.params,
               ref,
               index,
               ends: (ref.endpoints ?? []).map((e) => ({

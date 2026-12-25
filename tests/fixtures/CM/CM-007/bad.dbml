@@ -1,0 +1,10 @@
+// CM-007（bad）：金额列用 float（禁用组合）→ error
+
+Table orders [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+  total_amount float [definition: "订单金额"]
+}

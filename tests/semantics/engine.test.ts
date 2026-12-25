@@ -96,10 +96,14 @@ describe("规范包加载（CM-003/004/007/009 的判据来源）", () => {
 });
 
 describe("注册表与码表对齐（D24/D30）", () => {
-  it("已实现规则 = CM 组 9 条，且码号都在产品码表里", () => {
+  it("已实现规则 = M2 的 35 条（CM 9 · N3 14 · XS 7 · DQ 3 · CV 2），且码号都在产品码表里", () => {
     assert.deepEqual(implementedCodes(), [
-      "CM-001", "CM-002", "CM-003", "CM-004", "CM-005",
-      "CM-006", "CM-007", "CM-008", "CM-009",
+      "CM-001", "CM-002", "CM-003", "CM-004", "CM-005", "CM-006", "CM-007", "CM-008", "CM-009",
+      "CV-004", "CV-009",
+      "DQ-001", "DQ-004", "DQ-011",
+      "N3-001", "N3-002", "N3-003", "N3-004", "N3-005", "N3-006", "N3-007",
+      "N3-008", "N3-009", "N3-010", "N3-011", "N3-012", "N3-013", "N3-014",
+      "XS-001", "XS-004", "XS-005", "XS-006", "XS-007", "XS-008", "XS-009",
     ]);
     const { checks } = loadDefaultChecks();
     const known = new Set(checks.map((c) => c.code));
@@ -124,7 +128,7 @@ describe("注册表与码表对齐（D24/D30）", () => {
   });
 });
 
-describe("好模型：三主题域样例", () => {
+describe("样例工程：三主题域（M1 演示语料，含故意植入的 N3 违例）", () => {
   const r = checkProject({ manifestPath: SAMPLE_MANIFEST, namingPackPath: NAMING_PACK });
 
   it("工程加载成功，manifest 与解析都 ok", () => {
@@ -150,7 +154,7 @@ describe("好模型：三主题域样例", () => {
     assert.ok(cm5.some((f) => /term_id/.test(f.message) && /消歧/.test(f.message)));
   });
 
-  it("9 条 CM 规则全部执行（既没被 skip 也没落在 unimplemented）", () => {
+  it("35 条已实现规则全部执行（既没被 skip 也没落在 unimplemented）", () => {
     for (const code of implementedCodes()) {
       assert.ok(!r.rules.unimplemented.includes(code), `${code} 不该在 unimplemented 里`);
       assert.ok(code in r.rules.states, `${code} 应有判定状态`);
@@ -158,9 +162,17 @@ describe("好模型：三主题域样例", () => {
     }
   });
 
-  it("未实现的规则如实登记在 unimplemented（M2 进度看板，不是漏跑）", () => {
-    assert.ok(r.rules.unimplemented.includes("N3-005"), "N3 组尚未实现");
-    assert.ok(r.rules.unimplemented.length > 20, `已实现 9 条，其余应待实现（实际 ${r.rules.unimplemented.length}）`);
+  it("未实现的规则如实登记在 unimplemented（M2 之后的进度看板，不是漏跑）", () => {
+    assert.ok(r.rules.unimplemented.includes("GV-001"), "GV 组（M3）尚未实现");
+    // 账要平：enabled = 已实现 + 缺输入被 skip + 尚未实现（不重不漏）
+    const enabled = r.checks.filter((c) => c.enabled).length;
+    assert.equal(enabled, 93);
+    assert.equal(
+      implementedCodes().length + r.rules.skipped.length + r.rules.unimplemented.length,
+      enabled,
+      `已实现 ${implementedCodes().length} + skip ${r.rules.skipped.length} + 未实现 ${r.rules.unimplemented.length} 应等于 enabled ${enabled}`
+    );
+    assert.deepEqual(r.rules.unimplemented.filter((c) => implementedCodes().includes(c)), [], "已实现的规则不该在 unimplemented 里");
     // needs 超出 [dsl] 的规则应进 skipped 而不是 unimplemented
     assert.ok(r.rules.skipped.some((s) => s.code === "GV-007"), "需外部输入的规则应被 skip");
   });
@@ -177,11 +189,20 @@ describe("好模型：三主题域样例", () => {
     }
   });
 
-  it("门槛：无 error → pass；PR 评论格式合规（A7）", () => {
-    assert.equal(r.gate.pass, true, r.gate.blocking.map((f) => `${f.code} ${f.message}`).join("\n"));
-    assert.deepEqual(r.gate.blocking, []);
+  it("样例里的两处故意传递依赖都被 N3-003 报出（规则真的判得出，不是 no-op）", () => {
+    const n3 = r.findings.filter((f) => f.code === "N3-003");
+    assert.equal(n3.length, 2, n3.map((f) => `${f.path}:${f.line} ${f.message}`).join("\n"));
+    assert.ok(n3.some((f) => f.path === "models/sample/crm.dbml" && /region_code>region_name/.test(f.message)));
+    assert.ok(n3.some((f) => f.path === "models/sample/order.dbml" && /product_id>product_name/.test(f.message)));
+    assert.ok(n3.every((f) => f.severity === "error"));
+  });
+
+  it("门槛：样例含 error 级违例 → 不得定稿；PR 评论格式合规（A7）", () => {
+    assert.equal(r.gate.pass, false, "样例故意留了 N3-003，门槛应拦住");
+    assert.ok(r.gate.blocking.length > 0);
+    assert.ok(r.gate.blocking.every((f) => f.severity === "error"));
     for (const line of toPrComments(r.findings).split("\n").filter(Boolean))
-      assert.match(line, /^[^:]+:\d+:[A-Z]{2,4}-\d{3}:/, `应为 path:line:code:message，实际 ${line}`);
+      assert.match(line, /^[^:]+:\d+:[A-Z][A-Z0-9]{1,3}-\d{3,4}:/, `应为 path:line:code:message，实际 ${line}`);
   });
 
   it("确定性：同工程两次校验字节一致（A1）", () => {

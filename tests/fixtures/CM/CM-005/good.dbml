@@ -1,0 +1,19 @@
+// CM-005（good）：合规样本，本码零命中
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+  customer_code varchar(32) [definition: "客户编码", term_id: "T_CUST_CODE"]
+}
+
+Table sales [
+  layer: "source",
+  kind: "entity",
+  domain: "sales"
+] {
+  id bigint [pk, definition: "主键"]
+  sales_no varchar(32) [definition: "销售单号", term_id: "T_SALES_NO"]
+}

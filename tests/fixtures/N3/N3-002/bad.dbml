@@ -1,0 +1,12 @@
+// N3-002（bad）：复合键的部分依赖：order_id（键的真子集）决定 note_text → error
+
+Table order_line [
+  layer: "source",
+  kind: "entity",
+  domain: "order",
+  dependencies: "order_id>note_text"
+] {
+  order_id bigint [pk]
+  line_no int [pk]
+  note_text varchar(100) [definition: "行备注"]
+}

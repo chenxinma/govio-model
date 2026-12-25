@@ -1,0 +1,9 @@
+// DQ-001（bad）：列无任何 dq_rules 声明 → warn
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+}

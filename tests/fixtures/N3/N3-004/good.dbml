@@ -1,0 +1,10 @@
+// N3-004（good）：合规样本，本码零命中
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+  remark varchar(500) [definition: "备注"]
+}

@@ -1,0 +1,10 @@
+// CM-003（good）：合规样本，本码零命中
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+  customer_name varchar(200) [definition: "客户名"]
+}

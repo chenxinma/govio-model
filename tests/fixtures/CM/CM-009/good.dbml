@@ -1,0 +1,9 @@
+// CM-009（good）：合规样本，本码零命中
+
+Table crm_customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+}

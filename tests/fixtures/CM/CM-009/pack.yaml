@@ -1,0 +1,30 @@
+version: 1
+identifier:
+  allow_non_ascii: false
+  allow_space: false
+  allow_hyphen: false
+  allow_leading_underscore: false
+  reserved_words: []
+max_identifier_chars: 63
+naming:
+  case_style: snake_case
+  table_prefix_by_kind: {}
+  table_plural: none
+  column_forbidden_prefixes: []
+blacklist:
+  exact: []
+  patterns: []
+  pattern_whitelist: []
+  forbid_numeric_suffix: false
+domain:
+  prefix_by_domain:
+    crm: "crm_"
+    sales: "sales_"
+types:
+  allowed: []
+  forbidden_usage: []
+  require_decimal_precision: false
+precision:
+  max_varchar_length: 4000
+  max_decimal_precision: 38
+  max_decimal_scale: 18

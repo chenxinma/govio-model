@@ -1,0 +1,9 @@
+// DQ-001（good）：合规样本，本码零命中
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键", dq_rules: "[{\"type\":\"unique\"}]"]
+}

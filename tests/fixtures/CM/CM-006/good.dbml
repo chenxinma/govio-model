@@ -1,0 +1,7 @@
+// CM-006（good）：合规样本，本码零命中
+
+Table customer {
+  id bigint [pk, definition: "客户主键"]
+
+  Note: '客户主数据'
+}

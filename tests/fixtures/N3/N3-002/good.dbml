@@ -1,0 +1,12 @@
+// N3-002（good）：合规样本，本码零命中
+
+Table order_line [
+  layer: "source",
+  kind: "entity",
+  domain: "order",
+  dependencies: "order_id+line_no>note_text"
+] {
+  order_id bigint [pk]
+  line_no int [pk]
+  note_text varchar(100) [definition: "行备注"]
+}

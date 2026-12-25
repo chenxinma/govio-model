@@ -1,0 +1,9 @@
+// N3-008（good）：合规样本，本码零命中
+
+Table product_category [
+  hierarchy: "id>parent_id"
+] {
+  id bigint [pk]
+  parent_id bigint
+}
+Ref: product_category.id < product_category.parent_id

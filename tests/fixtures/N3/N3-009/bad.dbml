@@ -1,0 +1,9 @@
+// N3-009（bad）：孤立实体（无关系、无业务过程）→ warn
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+}

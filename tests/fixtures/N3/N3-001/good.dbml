@@ -1,0 +1,9 @@
+// N3-001（good）：合规样本，本码零命中
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  code varchar(32) [pk, definition: "客户编码"]
+}

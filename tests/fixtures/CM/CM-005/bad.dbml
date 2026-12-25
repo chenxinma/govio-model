@@ -1,0 +1,19 @@
+// CM-005（bad）：跨主题域同名列（code）含义不同且未挂 term_id → error
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm"
+] {
+  id bigint [pk, definition: "主键"]
+  code varchar(32) [definition: "客户编码"]
+}
+
+Table sales [
+  layer: "source",
+  kind: "entity",
+  domain: "sales"
+] {
+  id bigint [pk, definition: "主键"]
+  code varchar(32) [definition: "销售单号"]
+}

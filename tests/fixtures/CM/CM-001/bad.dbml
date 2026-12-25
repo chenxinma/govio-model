@@ -1,0 +1,5 @@
+// CM-001（bad）：保留字表名（ORDER）→ warn
+
+Table order {
+  id bigint [pk, definition: "主键"]
+}

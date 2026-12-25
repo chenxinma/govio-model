@@ -1,0 +1,10 @@
+// DQ-004（good）：合规样本，本码零命中
+
+Table customer [
+  layer: "source",
+  kind: "entity",
+  domain: "crm",
+  freshness_sla: "1 小时"
+] {
+  id bigint [pk, definition: "主键"]
+}
