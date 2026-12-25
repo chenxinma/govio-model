@@ -13,6 +13,7 @@ import { buildPositions } from "../dsl/positions.ts";
 import { normalizeTypes } from "../dsl/normalize-types.ts";
 import { collectSources, parseModel } from "../dsl/parse.ts";
 import type { ParsedModel } from "../dsl/parse.ts";
+import type { DslSource } from "../dsl/types.ts";
 import { validateModelMetadata } from "../dsl/metadata.ts";
 import type { Finding, TypeRewrite } from "../dsl/types.ts";
 import { compareFindings } from "../dsl/types.ts";
@@ -26,6 +27,9 @@ import type { NamingPack } from "./naming-pack.ts";
 import { evaluateGate, runRules } from "./rule.ts";
 import type { EngineReport, GateVerdict, Materials, RuleInput, TdsSnapshot } from "./rule.ts";
 import { ALL_RULES, buildRegistry } from "./rules/index.ts";
+import { buildScorecard, emptyScorecard } from "../scorecard/scorecard.ts";
+import type { Scorecard } from "../scorecard/scorecard.ts";
+import { runScChecks } from "../scorecard/sc.ts";
 
 export interface CheckProjectOptions {
   /** model.yaml 路径 */
@@ -52,18 +56,27 @@ export interface CheckProjectOptions {
    * 命中的文件不读磁盘 —— 实时预览渲染的是 buffer（draft 模型，画布三栏用）。
    */
   drafts?: Readonly<Record<string, string>>;
+  /**
+   * 上版 Scorecard 总分（pilot-log 最后一行）。
+   * 缺省 = 无基线 → SC-005 降 unknown（D28），不阻塞。
+   */
+  previousTotal?: number | null;
 }
 
 export interface ProjectReport {
   ok: boolean;
   manifest?: ModelManifest;
   parsed?: ParsedModel;
+  /** 参与解析的 DSL 源文件全文（说明书第 1 节指纹 + 第 12 节附录用） */
+  dslSources: DslSource[];
   /** 语法（DSL-）+ schema（META-）+ 配置（CFG-）+ 规则（码组）四类 findings，已全局排序 */
   findings: Finding[];
   /** 类型归一改写记录（RV-004 与说明书附录消费） */
   typeRewrites: TypeRewrite[];
   rules: EngineReport;
   gate: GateVerdict;
+  /** Scorecard（M5）：自动 7 类打分 + 人判 3 类未裁决（A10） */
+  scorecard: Scorecard;
   namingPack: NamingPack;
   checks: CheckDef[];
 }
@@ -97,17 +110,22 @@ export function checkProject(opts: CheckProjectOptions): ProjectReport {
   findings.push(...namingPack.findings);
 
   // 4) DSL 解析（闭包收集多文件；drafts 覆盖磁盘）
-  const parsed = parseFromManifest(manifest, opts.drafts);
+  const loadedParsed = parseFromManifest(manifest, opts.drafts);
+  const parsed = loadedParsed.parsed;
+  const sources = loadedParsed.sources;
   findings.push(...parsed.findings);
   if (!parsed.ok || !parsed.database || !parsed.json) {
+    const rules: EngineReport = { findings: [], states: {}, skipped: [], unimplemented: [], errors: [] };
     return {
       ok: false,
       manifest,
       parsed,
       findings: findings.sort(compareFindings),
+      dslSources: sources,
       typeRewrites: [],
-      rules: { findings: [], states: {}, skipped: [], unimplemented: [], errors: [] },
+      rules,
       gate: { pass: false, blocking: [], referenceOnly: manifest.gate.mode === "reference_only" },
+      scorecard: buildScorecard({ manifest, checks: checksLoaded.checks, rules, findings, sources }),
       namingPack,
       checks: checksLoaded.checks,
     };
@@ -135,22 +153,49 @@ export function checkProject(opts: CheckProjectOptions): ProjectReport {
   });
   findings.push(...report.findings);
 
+  // 8) Scorecard（M5）：自动 7 类按 check state 打分，人判 3 类记未裁决（A10）。
+  //    先算一次供 SC 组使用（SC 只看分数与门槛，不含自己产出的留痕，避免自指）。
+  const scorecardBase = buildScorecard({ manifest, checks: checksLoaded.checks, rules: report, findings, sources });
+
+  // 9) SC 组 5 条：Scorecard 后置一遍（needs scorecard/human/config），
+  //    结果合并回同一条检查链 —— 门槛、第 11 节、PR 评论看到的是同一份 states。
+  const sc = runScChecks({
+    manifest,
+    checks: checksLoaded.checks,
+    scorecard: scorecardBase,
+    findings,
+    ...(opts.manifestPath.length > 0 ? { manifestPath: opts.manifestPath } : {}),
+    ...(opts.previousTotal !== undefined ? { previousTotal: opts.previousTotal } : {}),
+  });
+  findings.push(...sc.findings);
+  for (const [code, state] of Object.entries(sc.states)) report.states[code] = state;
+  const scHandled = new Set([...Object.keys(sc.states), ...sc.skipped]);
+  report.skipped = report.skipped.filter((s) => !scHandled.has(s.code));
+  report.unimplemented = report.unimplemented.filter((c) => !scHandled.has(c));
+
   findings.sort(compareFindings);
+  // Scorecard 的 findings 计数含 SC 留痕（与说明书第 6 节同一口径），分数不受 SC 状态影响
+  const scorecard = buildScorecard({ manifest, checks: checksLoaded.checks, rules: report, findings, sources });
   return {
     ok: true,
     manifest,
     parsed,
     findings,
+    dslSources: sources,
     typeRewrites: rewrites,
     rules: report,
     gate: evaluateGate(findings, manifest),
+    scorecard,
     namingPack,
     checks: checksLoaded.checks,
   };
 }
 
 /** 按 manifest.inputs.entry 递归收集并解析（多文件工程靠 `use * from`，F6） */
-function parseFromManifest(manifest: ModelManifest, drafts?: Readonly<Record<string, string>>): ParsedModel {
+function parseFromManifest(
+  manifest: ModelManifest,
+  drafts?: Readonly<Record<string, string>>
+): { parsed: ParsedModel; sources: DslSource[] } {
   const entry = manifest.inputs.entry;
   const norm = (p: string): string => p.split("\\").join("/");
   let text: string;
@@ -158,18 +203,21 @@ function parseFromManifest(manifest: ModelManifest, drafts?: Readonly<Record<str
     text = drafts?.[norm(entry)] ?? readFileSync(entry, "utf8");
   } catch {
     return {
-      ok: false,
-      findings: [{
-        code: "CFG-060", severity: "error", path: manifest.inputs.entry, line: 1, column: 1,
-        message: `DSL 入口文件不存在或不可读：${entry}（model.yaml 的 inputs.entry 指向它）`,
-        source: "rule",
-      }],
-      entry,
       sources: [],
+      parsed: {
+        ok: false,
+        findings: [{
+          code: "CFG-060", severity: "error", path: manifest.inputs.entry, line: 1, column: 1,
+          message: `DSL 入口文件不存在或不可读：${entry}（model.yaml 的 inputs.entry 指向它）`,
+          source: "rule",
+        }],
+        entry,
+        sources: [],
+      },
     };
   }
   const sources = collectSources(entry, drafts);
-  return parseModel(sources, entry);
+  return { parsed: parseModel(sources, entry), sources };
 }
 
 function emptyReport(findings: Finding[]): ProjectReport {
@@ -177,9 +225,11 @@ function emptyReport(findings: Finding[]): ProjectReport {
   return {
     ok: false,
     findings,
+    dslSources: [],
     typeRewrites: [],
     rules: { findings: [], states: {}, skipped: [], unimplemented: [], errors: [] },
     gate: { pass: false, blocking: findings.filter((f) => f.severity === "error"), referenceOnly: false },
+    scorecard: emptyScorecard(),
     namingPack: loadNamingPack(DEFAULT_NAMING_PACK_PATH),
     checks: [],
   };

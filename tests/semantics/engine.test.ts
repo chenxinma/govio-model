@@ -28,6 +28,8 @@ const NAMING_PACK = "config/naming.default.yaml";
 const ALL_NEEDS: readonly Needs[] = [
   "dsl", "materials", "tds", "graph", "reverse", "stats", "scorecard", "human", "config", "datasource",
 ];
+/** M5 的 SC 组 5 条走 Scorecard 后置判定，不经 ALL_RULES 注册表 */
+const SC_POST_CODES = ["SC-001", "SC-002", "SC-003", "SC-004", "SC-005"] as const;
 
 /** 建一个临时工程（manifest + 单个 dbml），返回 manifest 路径与清理函数 */
 function tempProject(dbml: string, manifestExtra = ""): { path: string; cleanup: () => void } {
@@ -164,13 +166,13 @@ describe("样例工程：三主题域（M1 演示语料，含故意植入的 N3 
 
   it("未实现的规则如实登记在 unimplemented（M2 之后的进度看板，不是漏跑）", () => {
     assert.ok(r.rules.unimplemented.includes("GV-001"), "GV 组（M3）尚未实现");
-    // 账要平：enabled = 已实现 + 缺输入被 skip + 尚未实现（不重不漏）
+    // 账要平：enabled = 已实现 + SC 后置五条 + 缺输入被 skip + 尚未实现（不重不漏）
     const enabled = r.checks.filter((c) => c.enabled).length;
     assert.equal(enabled, 93);
     assert.equal(
-      implementedCodes().length + r.rules.skipped.length + r.rules.unimplemented.length,
+      implementedCodes().length + SC_POST_CODES.length + r.rules.skipped.length + r.rules.unimplemented.length,
       enabled,
-      `已实现 ${implementedCodes().length} + skip ${r.rules.skipped.length} + 未实现 ${r.rules.unimplemented.length} 应等于 enabled ${enabled}`
+      `已实现 ${implementedCodes().length} + SC ${SC_POST_CODES.length} + skip ${r.rules.skipped.length} + 未实现 ${r.rules.unimplemented.length} 应等于 enabled ${enabled}`
     );
     assert.deepEqual(r.rules.unimplemented.filter((c) => implementedCodes().includes(c)), [], "已实现的规则不该在 unimplemented 里");
     // needs 超出 [dsl] 的规则应进 skipped 而不是 unimplemented
