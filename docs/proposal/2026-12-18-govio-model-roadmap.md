@@ -131,7 +131,7 @@
 | **M0 骨架护栏** | 空仓变成「能跑、能测、能证明确定性」的工程 | ✅ **已完成（2026-12-18，实测记录见 §11）**：锁 `@dbml/core@13.1.1`、A6 契约测试 27 条全绿 + 14 份 golden、双跑确定性 harness、`verify:*` 脚本链、样例工程目录与 `model.yaml` 约定、§8 文档冲突全部回改。**前端骨架（Vite/React/xyflow）与 TS 构建刻意未做**，见 §11.3 | — | `npm run verify` 全绿（catalog + a6 + determinism） | **S** | — |
 | **M1 DSL 内核** | DSL 文本 ↔ model JSON 双向可信 | ✅ **主体完成（2026-12-18，实测记录见 §12）**。已落地：`dsl/` 单/多文件 parse（**`use * from` 闭包递归收集**）、`e.diags` → findings（F1）、**§4 全量 metadata 键注册表**（含 Star/Vault 键占位，未知键 warn）、**类型归一 pass**（R1）、**PositionIndex 位置旁路（F7，缺失型检查靠它定位）**、`checks.default.yaml` 141 条 + 加载器（D30，放宽必须留痕）、三主题域样例工程。**未做**：~~prettier 规范化~~（F8 证明不可行 → O13）、ChangeSet DSL diff（G2，M3 前补）、`secret-guard`/`prompt-injection` 定点移植（G4，M3 入口） | — | 三主题域样例可 parse；metadata round-trip 无损；诊断带 `path:line:col`；~~格式化字节稳定~~ → **导出物字节稳定（`verify:determinism`，源文本规范化转 O13）**；`checks.default.yaml` 可被引擎读取并列出 141 条 —— **已全部达成（除 O13）** | **M** | M0 |
 | **M2 3NF 规则集**（主线） | **端到端竖切**：DSL → 引擎 → findings → PR 评论格式 | ✅ **已完成（2026-12-24，实测记录见 §14）**；规则引擎内核（三态、确定排序 severity→code→path→line、纯函数、**按 `checks.yaml` 加载**）；**Tier-0 非 PH 全量**；夹具语料库骨架 + 表驱动 runner（§5）；**默认企业规范包**（CM-003/004/007 的前缀/类型白名单/黑名单，否则无法测）；findings 导出 `path:line:code:message`。D35–D37 后交付 **30 条**（N3-004/CV-009/DQ 3 条不做） | **30**：CM 9 · N3 13 · XS 7 · CV 1 | 30 条各 ≥1 用例；CM/N3/XS 每组 ≥2 违例命中、正确样本零误报；A7 的 PR 评论格式 golden 绿（已达成） | **M** | M1 |
-| **M3 素材·覆盖·治理** | 治理价值落地（V1/V4） | `templates/`（T1–T4 JSON Schema、导入即校验、脏数据定位行列、ID 唯一性、多值分隔）；`coverage/`（**业务过程 × 实体/表矩阵**、四率、需求追溯、孤儿检测）；`governance/`（**domain 级继承** R14、CDE/分级/保留期、证据包三件套目录）；CODEOWNERS 由 T4 生成。**GL-006/009、GV-006/007 在本里程碑就实现**，按 D28 先用 stub adapter + 降 `unknown`，M7 接上真数据后自然生效 | **30**：GL 11 · GV 15 · CV 4 | **A8 绿**（四份脏样本各报出且定位行列；干净样本四率可算且数值正确）；GL/GV/CV 三组各 ≥2 违例 | **M** | M2 |
+| **M3 素材·覆盖·治理** | 治理价值落地（V1/V4） | ⏸ **2026-12-25 owner 裁决：搁置待 M7 后处理**（分支 `chenxin.ma/m3-governance` / `095bad2` 已实现但**未合并**）。内容：`templates/`（T1–T4 JSON Schema、导入即校验、脏数据定位行列、ID 唯一性、多值分隔）；`coverage/`（**业务过程 × 实体/表矩阵**、四率、需求追溯、孤儿检测）；`governance/`（**domain 级继承** R14、CDE/分级/保留期、证据包三件套目录）；CODEOWNERS 由 T4 生成。**GL-006/009、GV-006/007 在本里程碑就实现**，按 D28 先用 stub adapter + 降 `unknown`，M7 接上真数据后自然生效 | **30**：GL 11 · GV 15 · CV 4 | **A8 绿**（四份脏样本各报出且定位行列；干净样本四率可算且数值正确）；GL/GV/CV 三组各 ≥2 违例 | **M** | M2 |
 | **M4 lowering + 五方言 DDL** | 物理产出（V2） | ✅ **已完成（2026-12-25，实测记录见 §18）**；`lowering/`：**3NF 语义构件 → 物理表/列/约束**；`ddl/`：pg/mysql/oracle 走 DBML 原生，**duckdb 与 trino 走 emit-from-model（D25）**，共用降级 emitter 骨架；trino 逻辑约束清单（PK/FK/UNIQUE/ENUM 不丢，转说明书章节）；**不出 `WITH`（D32）**；**内存 DuckDB 自检进 CI（D34）** | **8**：PH 全组 | **A2 绿**（duckdb DDL 在内存 DuckDB 零报错；trino golden + 黑名单断言：无 PK/FK/ENUM/INDEX/nextval） | **M** | M2 |
 | **M5 说明书·门槛·Scorecard** | **一期主产物**（D12） | ✅ **已完成（2026-12-24，实测记录见 §15）**；`docs/`：12 节渲染（Markdown 先行 → 自包含 HTML + Mermaid；第 2 节矩阵降维、**第 7 节占位**）；`scorecard/`：自动 7 类打分（3NF 侧码组）+ 人判 3 类（一期只记「未裁决」= SC-003 info）、分数持久化、**`pilot-log.jsonl` 追加**（为二期定阈值攒分布）；门槛：error>0 挡 `approved`、「仅参考」模式 + 留痕（SC-004）；unknown 汇总 → 人工确认清单 | **5**：SC 全组 | **A1 绿**（12 节齐 + 双跑字节一致）、**A9 绿**、**A10 绿**（已达成，自包含 HTML 留待后续） | **M** | M3 |
 | **M6 逆向 + 画布 + Agent** | 把既成事实变成可讨论的文本（I3） | 逆向流水线（`observe info/load/explore` + `query` → 拼 CREATE TABLE → `importer.import()` → 类型归一 → 证据回填 → **提议区**；一期目标为**贴源 3NF**）；画布：**只读渲染 + 双向定位（D26）**、概念/逻辑/物理/主题域四视图、分层 + 分组折叠布局、矩阵视图；首启向导（模型来源 + 范式档位 + 素材导入）；`skills/govio-model`（DSL 书写规范、metadata 继承约定、**diags 回喂的校验-修正循环**、无证据不建构件 R9）；会话持久化 / bundle / 只读分享（定点移植） | **6**：RV 全组（除 RV-007） | **A3 绿**（`observe info` → 画布出节点、FK 基数 unknown、evidence 可见）、**A5 绿** | **L** | M2（只读渲染可在 M1 后先起） |
@@ -782,3 +782,29 @@ package.json                              # verify 链加 verify:a3 / verify:a5
 | H7 | 复合外键配对 | ⚠️ `constraint_column_usage` 不保证与 `key_column_usage` 同序，复合 FK 可能配错列（代码里已留 `shortcut:` 注释）；单列 FK（绝大多数）无影响 |
 | H8 | `verify:web` 的环境前置 | ⚠️ 新建 worktree 里 `web/node_modules` 不存在 → 需先 `npm --prefix web install`（非代码问题，已在本轮补跑） |
 | H9 | 待 owner 裁决 | 无新增。**O15（CM-005 判据收窄）已获 owner 2026-12-25 追认**；表级同步对齐三条口径；M6 未触动 |
+
+---
+
+## 20. 2026-12-25 合并与界面修订记录
+
+### 20.1 owner 裁决与范围状态
+
+| 项 | 裁决 / 状态 |
+|---|---|
+| **M4** | 已合并 master（`0752eae`）；**trino DDL 后续深入验证按当前情况暂不做**（§18 J6 已记，待二期定连接器）；mysql/postgres/oracle 三方言列级 COMMENT 事实已修订进 spec §7（§18 J7）；合并后补了 DuckDB 外键目标列非 PK/UNIQUE 时降为逻辑约束的降级（`src/ddl/emit-degraded.ts`） |
+| **M3** | **搁置待 M7 后处理**：分支 `chenxin.ma/m3-governance`（`095bad2`）保留但未合并；对应 worktree 已清理 |
+| **M6** | 已合并 master（`b631628`）；**逆向 UI 入口已补**（`2bebb54`，TopBar「从数据源逆向…」→ `ReverseSourceModal` → ws `reverse_source`/`reverse_result` → 预览 → 放入编辑器为未保存 draft，不写盘；`smoke-studio` 有 ws 断言）；其余次级项（会话持久化/bundle/只读分享、矩阵视图、Studio 逆向 UI 以外的扩展）按 owner 裁决**延后** |
+| **O15** | 已获 owner 追认：列级 CM-005 跨 domain + 双 term_id 降 info + 否则 error；表级同步对齐三条口径（`9ed1e69`） |
+| 合并后验证 | `npm run verify` exit 0；`npm test` **352 通过 / 0 失败**（含 M4 PH/DuckDB 自检、M6 RV/逆向与逆向 UI 冒烟） |
+
+### 20.2 Studio 画布 / 布局修订（均在 `web/` 与 `shared/canvas.ts`）
+
+| # | 修订 | 提交 |
+|---|---|---|
+| U1 | 画布工具条改为**.canvas-wrap 流内顶栏**（不再 absolute 叠在图上遮节点），紧凑按钮可换行；`cardHeight` 估算对齐实际卡片高度；视图切换复位原名/描述口径，概念视图隐藏字段开关；视图/折叠变化重 `fitView` | `637cf78` |
+| U2 | 分组展示改用 **xyflow subflow**（自定义 `subflow` 父容器 + `parentId`/`extent: "parent"` 子节点），父容器在子节点之前；折叠/空分组排到主体下方一行 | `217406e` |
+| U3 | 表关系边改 **smoothstep**；连接点从 top/bottom 改为 **left（target）/ right（source）**；dagre `rankdir` 改 **LR** | `b9d4708` |
+| U4 | **去除「主题域」视图** → 三视图：概念 / 逻辑 / 物理（`shared/canvas.ts`、`verify:a5`、spec §2.1/§10 同步） | `abc2c89` |
+| U5 | 逻辑/物理视图改用 **compound dagre 全局布局**（分组作为 dagre parent 簇，表位置与概念视图同源、由 refs 驱动），subflow 容器按成员表 bbox 包裹跟随表位置 | `1948a5e` |
+| U6 | 默认 **DSL 栏与画布栏等宽**：按 `(viewport − chat 360 − splitter 6) / 2` 计算初始宽度，仍受 min 280 / max 50% 约束 | `053613f` |
+
