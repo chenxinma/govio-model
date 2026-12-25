@@ -5,7 +5,7 @@
 import { useRef } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
 
-/** DSL 栏最小宽度（px）：初始宽度 = 它 */
+/** DSL 栏最小宽度（px）；默认宽度在 App 侧按「与画布栏等宽」计算 */
 export const MIN_DSL_WIDTH = 280;
 
 /** 方向键步长（px） */

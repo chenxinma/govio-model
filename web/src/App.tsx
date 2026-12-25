@@ -17,9 +17,15 @@ import { useStore } from "./store.ts";
 
 /** DSL 栏最大宽度 = 视口宽度的 50% */
 const MAX_FRACTION = 0.5;
+/** 右栏 chat 固定宽度与分隔条宽度（与 styles.css 的 grid-template-columns 保持一致） */
+const CHAT_WIDTH = 360;
+const SPLITTER_WIDTH = 6;
 
 const maxWidth = (): number => Math.floor(window.innerWidth * MAX_FRACTION);
 const clamp = (w: number): number => Math.min(Math.max(w, MIN_DSL_WIDTH), maxWidth());
+/** 默认宽度：DSL 栏与画布栏等宽（扣除 chat 固定宽与分隔条后平分） */
+const defaultDslWidth = (): number =>
+  clamp(Math.round((window.innerWidth - CHAT_WIDTH - SPLITTER_WIDTH) / 2));
 
 export default function App() {
   useWs();
@@ -29,8 +35,8 @@ export default function App() {
   const settingsOpen = useStore((s) => s.settingsOpen);
   const pasteOpen = useStore((s) => s.pasteOpen);
   const reverseOpen = useStore((s) => s.reverseOpen);
-  // 当前宽度 = 最小宽度；拖分隔条或方向键调整，clamp 到 [MIN, 视口 50%]
-  const [dslWidth, setDslWidth] = useState(MIN_DSL_WIDTH);
+  // 默认 DSL 栏与画布栏等宽；拖分隔条或方向键调整，clamp 到 [MIN, 视口 50%]
+  const [dslWidth, setDslWidth] = useState(defaultDslWidth);
   const resize = useCallback((delta: number): void => {
     setDslWidth((w) => clamp(w + delta));
   }, []);
