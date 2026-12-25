@@ -2,8 +2,8 @@
  * 中栏画布（只读，D26）：@xyflow/react。
  * 节点 = 表卡片（名称 sans bold、kind/domain mono caption、字段 mono 小字、
  * 右上 worst-severity 徽标 + findings 计数）；边 = model refs 的 endpoints 连线。
- * 布局：dagre 分层（TB）；分组视图用 xyflow subflow（父容器子节点）承载每个分组，
- * 组内各自 dagre 布局后把组容器横向排列成列（确定性排序，不用随机/时间）。
+ * 布局：dagre 分层（LR）；分组视图（逻辑/物理）用 compound dagre 对全图布局（表位置与概念视图同源、
+ * 关系驱动），再用 xyflow subflow 容器按成员 bbox 包裹跟随表位置（确定性，不用随机/时间）。
  * 点节点 → locate(表 anchor)（双向定位的画布侧）。
  *
  * 空态分型：
@@ -309,72 +309,118 @@ export function CanvasPane() {
       }
     });
 
-    const laid = layoutWithDagre(outNodes, outEdges);
+    if (layout.groupBy === "none") {
+      return { nodes: layoutWithDagre(outNodes, outEdges), edges: outEdges };
+    }
 
-    // 分组视图：xyflow subflow（父容器 + parentId 子节点）；组内各自 dagre，组容器横向排成列
+    // 分组视图：表位置保持与概念视图同源的 dagre 全局排版（compound 图：组作为 parent 约束簇），
+    // 再用 xyflow subflow 容器包裹成员（容器边界跟随表位置）
     const countsByGroup = new Map<string, number>();
     for (const t of sorted) {
       const key = groupOfTable.get(t.name) ?? "";
       countsByGroup.set(key, (countsByGroup.get(key) ?? 0) + 1);
     }
+    const groupOfNode = (n: Node): string => groupOfTable.get(String((n.data as TableNodeData).name)) ?? "";
+    const g = new Dagre.graphlib.Graph({ compound: true });
+    g.setDefaultEdgeLabel(() => ({}));
+    g.setGraph({ rankdir: "LR", nodesep: 48, ranksep: 72, edgesep: 24, ranker: "network-simplex" });
+    const visibleGroups = new Set(outNodes.map(groupOfNode));
+    for (const key of groups) {
+      if (visibleGroups.has(key)) g.setNode(`group:${key}`, {});
+    }
+    for (const n of outNodes) {
+      g.setNode(n.id, { width: NODE_W, height: cardHeight(n.data as TableNodeData) });
+      g.setParent(n.id, `group:${groupOfNode(n)}`);
+    }
+    for (const e of outEdges) g.setEdge(e.source, e.target);
+    Dagre.layout(g);
+
+    const absolute = new Map<string, { x: number; y: number }>();
+    for (const n of outNodes) {
+      const pos = g.node(n.id);
+      const h = cardHeight(n.data as TableNodeData);
+      // dagre 给中心点；转左上角
+      absolute.set(n.id, { x: pos.x - NODE_W / 2, y: pos.y - h / 2 });
+    }
+
     const parentNodes: Node[] = [];
     const childNodes: Node[] = [];
-    if (layout.groupBy !== "none") {
-      let cursorX = 0;
-      for (const key of groups) {
-        const groupId = `group:${key}`;
-        const members = laid.filter((n) => groupOfTable.get(String((n.data as TableNodeData).name)) === key);
-        const memberIds = new Set(members.map((m) => m.id));
-        const internalEdges = outEdges.filter((e) => memberIds.has(e.source) && memberIds.has(e.target));
-        const local = layoutWithDagre(members, internalEdges);
-        const minX = local.length > 0 ? Math.min(...local.map((n) => n.position.x)) : 0;
-        const minY = local.length > 0 ? Math.min(...local.map((n) => n.position.y)) : 0;
-        const norm = local.map((n) => ({
-          ...n,
-          position: { x: n.position.x - minX, y: n.position.y - minY },
-        }));
-        const contentW = norm.length > 0
-          ? Math.max(...norm.map((n) => n.position.x + NODE_W))
-          : 0;
-        const contentH = norm.length > 0
-          ? Math.max(...norm.map((n) => n.position.y + cardHeight(n.data as TableNodeData)))
-          : 0;
-        // 容器宽度 = max(标题按钮宽, 成员区宽 + 两侧 pad)；标题宽按等宽字 + caret + 计数 + padding 估算
+    const emptyGroups: string[] = [];
+    for (const key of groups) {
+      const groupId = `group:${key}`;
+      const members = outNodes.filter((n) => groupOfNode(n) === key);
+      const data: GroupNodeData = {
+        label: key,
+        count: countsByGroup.get(key) ?? 0,
+        collapsed: isCollapsed(key),
+        onToggle: toggleGroup,
+      };
+      // 容器宽：max(标题按钮宽, 成员区宽 + 两侧 pad)；标题宽按等宽字 + caret + 计数 + padding 估算
+      const headerW = Math.max(140, key.length * 9 + 72);
+      if (members.length === 0) {
+        emptyGroups.push(key);
+        continue;
+      }
+      const minX = Math.min(...members.map((m) => absolute.get(m.id)!.x));
+      const minY = Math.min(...members.map((m) => absolute.get(m.id)!.y));
+      const maxX = Math.max(...members.map((m) => absolute.get(m.id)!.x + NODE_W));
+      const maxY = Math.max(
+        ...members.map((m) => absolute.get(m.id)!.y + cardHeight(m.data as TableNodeData))
+      );
+      const containerW = Math.max(headerW + GROUP_PAD * 2, maxX - minX + GROUP_PAD * 2);
+      const containerH = GROUP_PAD * 2 + GROUP_HEADER_H + (maxY - minY);
+      const containerX = minX - GROUP_PAD;
+      const containerY = minY - GROUP_PAD - GROUP_HEADER_H;
+      // 父节点必须排在子节点之前（xyflow subflow 契约）
+      parentNodes.push({
+        id: groupId,
+        type: "subflow",
+        position: { x: containerX, y: containerY },
+        style: { width: containerW, height: containerH },
+        data,
+        draggable: false,
+        selectable: false,
+      });
+      for (const m of members) {
+        const abs = absolute.get(m.id)!;
+        childNodes.push({
+          ...m,
+          parentId: groupId,
+          extent: "parent" as const,
+          position: { x: abs.x - containerX, y: abs.y - containerY },
+        });
+      }
+    }
+    // 折叠 / 空分组：无成员可包，排到主体下方一行（确定性顺序）
+    if (emptyGroups.length > 0) {
+      const baseX = parentNodes.length > 0 ? Math.min(...parentNodes.map((p) => p.position.x)) : 0;
+      const baseY = parentNodes.length > 0
+        ? Math.max(...parentNodes.map((p) => p.position.y + Number((p.style as { height?: number } | undefined)?.height ?? 0))) + 24
+        : 0;
+      let cursorX = baseX;
+      for (const key of emptyGroups) {
         const headerW = Math.max(140, key.length * 9 + 72);
-        const containerW = Math.max(headerW + GROUP_PAD * 2, contentW + GROUP_PAD * 2);
-        const containerH = GROUP_PAD * 2 + GROUP_HEADER_H + contentH;
-        const data: GroupNodeData = {
-          label: key,
-          count: countsByGroup.get(key) ?? 0,
-          collapsed: isCollapsed(key),
-          onToggle: toggleGroup,
-        };
-        // 父节点必须排在子节点之前（xyflow subflow 契约，否则会警告找不到 parent）
+        const containerW = headerW + GROUP_PAD * 2;
+        const containerH = GROUP_PAD * 2 + GROUP_HEADER_H;
         parentNodes.push({
-          id: groupId,
+          id: `group:${key}`,
           type: "subflow",
-          position: { x: cursorX, y: 0 },
+          position: { x: cursorX, y: baseY },
           style: { width: containerW, height: containerH },
-          data,
+          data: {
+            label: key,
+            count: countsByGroup.get(key) ?? 0,
+            collapsed: isCollapsed(key),
+            onToggle: toggleGroup,
+          },
           draggable: false,
           selectable: false,
         });
-        for (const n of norm) {
-          childNodes.push({
-            ...n,
-            parentId: groupId,
-            extent: "parent" as const,
-            // 子节点坐标相对父容器（xyflow subflow）；标题区下移、左右留 pad
-            position: { x: GROUP_PAD + n.position.x, y: GROUP_PAD + GROUP_HEADER_H + n.position.y },
-          });
-        }
         cursorX += containerW + GROUP_GAP;
       }
     }
 
-    return layout.groupBy === "none"
-      ? { nodes: laid, edges: outEdges }
-      : { nodes: [...parentNodes, ...childNodes], edges: outEdges };
+    return { nodes: [...parentNodes, ...childNodes], edges: outEdges };
   }, [
     model, anchors, findings, display, showFields, expanded, toggleExpand,
     layout, collapsedGroups, toggleGroup, activeTable,
