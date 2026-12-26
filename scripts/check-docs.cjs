@@ -1,4 +1,6 @@
-// 文档一致性自检（临时脚本，跑完可删）
+// 文档一致性自检。`npm run verify:catalog` 的一部分（package.json 直接指向本脚本）。
+// 141（清单总条数）/ 93（一期）/ 48（延后）是验收基线：规则增删必须同步 docs/proposal 文档与本脚本判据，
+// 不允许只改一边，否则这里会红——就是它存在的理由。
 const fs = require("fs");
 const P = "docs/proposal/";
 const cat = fs.readFileSync(P + "2026-12-13-govio-model-check-catalog.md", "utf8");

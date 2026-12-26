@@ -1,0 +1,53 @@
+name: verify
+
+# 守护网（PR + main push）：只跑「纯 Node 就能绿」的校验链，把确定性契约层守住。
+# 刻意不跑 verify:ddl / verify:studio / verify:a3 / verify:a5：
+#   - ddl 依赖 @duckdb/node-api 的平台原生二进制，studio/a3/a5 要起 ws 双端口；
+#   - 注意：npm test 里已包含单进程 ws 回归（tests/server/ws-hardening.test.ts，
+#     --port 0 由内核分配，不接固定端口）；豁免的是「双端口 studio 冒烟」而不是 ws 用例。
+# 这些留在本地 `npm run verify` 全链自检，不进 CI —— 平台原生依赖会让红点变成噪声，
+# 而不是信号。要扩进来必须先解决它们的可移植性（见 docs/proposal 路线图 §6）。
+# web 只装依赖 + typecheck（不做 Vite build）：store 改动的类型网必须在 CI 里真的跑。
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 Node 24（原生执行 .ts，类型擦除）
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - name: 安装依赖（锁文件为准）
+        run: npm ci
+      - name: 安装前端依赖（store/public 类型网依赖 zustand/react）
+        run: npm --prefix web ci
+      - name: 类型检查（src + tests 两份 tsconfig）
+        run: npm run typecheck
+      - name: 前端类型检查（web/tsconfig）
+        run: npm run verify:web
+      - name: 单元/契约测试
+        run: npm test
+      - name: 码表不漂移（verify:catalog，141/93/48 基线）
+        run: npm run verify:catalog
+      - name: A6 DBML v2 契约
+        run: npm run verify:a6
+      - name: DSL 解析与 metadata
+        run: npm run verify:dsl
+      - name: 语义检查引擎
+        run: npm run verify:semantics
+      - name: 夹具与报告格式
+        run: npm run verify:fixtures
+      - name: 工程清单
+        run: npm run verify:project
+      - name: 双跑确定性
+        run: npm run verify:determinism
+      - name: 说明书一致性
+        run: npm run verify:docs
+      - name: Scorecard
+        run: npm run verify:scorecard

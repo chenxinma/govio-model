@@ -20,6 +20,8 @@
 | `probes/dbml/` | DBML `@dbml/core` 13.1.1 实测：语义 metadata 与 token 行列位置、四方言 DDL、SQL 逆向、多文件 `use * from`、`e.diags` 诊断形状、round-trip 类型引号缺陷（含 README 与复现命令） |
 | `probes/dialects/` | 方言实测：node-sql-parser 5.4.0 方言矩阵（trino 可生成但不降级约束、duckdb 不支持）、DuckDB v1.5.6 逐条 DDL 执行验证、`duckdb_tables().sql` 丢 VARCHAR 长度 |
 
+> 参考文档（**不在提案清单内**，故不占上表编号）：`docs/dbml.md`（DBML 是什么 + 语法速查，2026-12-26）与 `.agents/skills/dbml-authoring/`（编写指导：九条硬约束、排版模板、关系与多文件组织；附 `references/syntax-contract.md` 约束全表、`references/patterns.md` 可复制骨架）。
+
 ## 关键决策速查（详见主规格 §0 决策台账）
 
 * 新仓 govio-model，骨架 fork 自 govio-map(D:\\work\\nodejs\\govio-map)；引擎在 Node 技术栈
