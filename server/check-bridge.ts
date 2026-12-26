@@ -7,12 +7,25 @@
 import { buildPositions, toAnchorSet } from "../src/dsl/positions.ts";
 import { compareFindings } from "../src/dsl/types.ts";
 import { checkProject, summarize } from "../src/semantics/engine.ts";
+import type { Needs } from "../src/semantics/checks.ts";
 import type { WSAnchors, WSCheckResult } from "../shared/ws-protocol.ts";
 import type { Project } from "./project.ts";
 
+/**
+ * Studio 的校验档位：编辑态手上只有 DSL 文本 + **内存里的工程清单（config 就是指 manifest）**。
+ * Tier-1+（materials / tds / graph / reverse / stats / datasource）仍缺，按 D28 降 `unknown`
+ * —— 画布实时校验不为拿外部输入去连库或读素材。
+ */
+export const STUDIO_AVAILABLE: readonly Needs[] = ["dsl", "config"];
+
 export function runCheck(project: Project, drafts: Record<string, string>): WSCheckResult {
   // manifest 注入：project.ts 已把 entry 归一成 cwd 可解析的形状，不让内核重读盘
-  const report = checkProject({ manifestPath: project.manifestPath, manifest: project.manifest, drafts });
+  const report = checkProject({
+    manifestPath: project.manifestPath,
+    manifest: project.manifest,
+    available: STUDIO_AVAILABLE,
+    drafts,
+  });
   // 注入 manifest 时内核跳过 loadManifest 的加载期 findings（契约：调用方呈报），
   // 这里与 checkProject 结果合并并沿用同一全局排序纪律（severity → code → path → line → column）
   const findings = [...project.manifestFindings, ...report.findings].sort(compareFindings);

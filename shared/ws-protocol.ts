@@ -161,6 +161,9 @@ export type WSServerMessage =
   | {
       type: "ready";
       project: string;
+      /** 工程身份（仓库根相对 POSIX 目录，如 models/sample）：重连合并靠它判同一工程，
+       *  比 name 稳定（同名工程 / 改 name 不会错并或误拆）。旧服务端缺省。 */
+      projectDir?: string;
       entry: string;
       files: { path: string; text: string }[];
       manifestFindings: Finding[];

@@ -5,7 +5,11 @@
  *   · `check` 只带脏文件文本 → collectSources(entry, drafts) 覆盖磁盘 → 画布渲染 buffer；
  *   · `save` 是**唯一写盘路径**（resolveInProject 守卫防穿越）；
  *   · Agent 事件（流式文本 / tool 行 / proposal）广播给所有连接；
- *   · 未知/非法客户端消息回 error、连接不断（契约的容忍规则）。
+ *   · 未知/非法客户端消息回 error、连接不断（契约的容忍规则）；
+ *   · 消息分发有兜底 try/catch：单条坏消息不能把连接乃至进程带走（实测缺 path 的 save 曾直接 exit 1）；
+ *   · `save` 先校验 path/text 为非空字符串再守卫落盘，写盘异常回 error；
+ *   · `save` 目标是工程 `model.yaml` 时**先按清单契约校验再写盘，写盘后重载工程**
+ *     （否则设置面板改的 paradigm / gate / targets 落盘了也不生效）。
  *
  * 工程管理（studio 欢迎页 / 新建 / 切换）：
  *   · 当前工程是可变状态（启动时 `--project` 可空）；无当前工程时连接**不发 ready**，
@@ -15,18 +19,21 @@
  *   · 无工程时 check/save/prompt 回 `project_error`（code=PROJECT_NONE），工具闭包读当前工程。
  */
 import type { IncomingMessage, Server } from "node:http";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { phase1Keys } from "../src/dsl/metadata.ts";
 import { loadNamingPack } from "../src/semantics/naming-pack.ts";
+import { loadManifest } from "../src/project/manifest.ts";
+import type { LoadedManifest } from "../src/project/manifest.ts";
 import {
-  createProject, listProjects, manifestClientPath, openProject, projectSources, resolveInProject,
-  ProjectError, REPO_ROOT,
+  createProject, listProjects, loadProject, manifestClientPath, openProject, projectSources,
+  resolveInProject, ProjectError, REPO_ROOT,
 } from "./project.ts";
 import type { Project } from "./project.ts";
-import { runCheck } from "./check-bridge.ts";
+import { runCheck, STUDIO_AVAILABLE } from "./check-bridge.ts";
 import { checkProject } from "../src/semantics/engine.ts";
 import { renderDesignDoc } from "../src/docs/design-doc.ts";
 import { evaluateScoreGate, renderScorecardJson } from "../src/scorecard/scorecard.ts";
@@ -63,10 +70,51 @@ interface StudioState {
   selectedModel?: { provider: string; modelId: string };
 }
 
+/** 非空字符串（去空白后仍有内容）：save 的 path/text、drafts 的值都按这条判 */
+const isNonEmptyString = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+
+/**
+ * `drafts` 的形状：值全是字符串的**普通对象**（JSON.parse 产物）。
+ * 拒绝 null / 数组 / 带自定义原型的对象 —— `{ ...drafts }` 与 Object.keys 只对普通对象可靠。
+ */
+const isPlainStringMap = (v: unknown): v is Record<string, string> => {
+  if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
+  const proto: unknown = Object.getPrototypeOf(v);
+  if (proto !== Object.prototype && proto !== null) return false;
+  return Object.values(v as Record<string, unknown>).every((x) => typeof x === "string");
+};
+
 /** 配置包缺失时的类型补全兜底（确定性静态列表；正常路径读 config/naming.default.yaml） */
 const FALLBACK_TYPE_HINTS = [
   "int", "bigint", "varchar", "decimal", "text", "date", "timestamp", "boolean", "uuid", "jsonb",
 ];
+
+/**
+ * save 的目标是不是工程清单 `model.yaml`（用相对路径判：Windows 盘符/文件名大小写写法差异也认）。
+ * 只有这一个目标需要「先校验、后重载」，其余文件都是普通文本。
+ */
+const isManifestSaveTarget = (p: Project, abs: string): boolean => {
+  const rel = relative(p.dir, abs).split("\\").join("/");
+  // Windows 文件系统大小写不敏感：`Model.yaml` 写的就是那一份清单，不能绕过校验
+  return process.platform === "win32" ? rel.toLowerCase() === "model.yaml" : rel === "model.yaml";
+};
+
+/**
+ * model.yaml 的**写盘前**校验：清单是工程真源，非法 YAML 一旦落盘工程直接起不来。
+ * `loadManifest` 只吃路径，所以把待写文本先落到系统临时目录的同名文件上再校验
+ * —— 加载期不解析 entry / 规范包的相对路径，校验结论与所在目录无关；目录无论成败都删。
+ * （findings 的 path 是临时路径，因此对外只呈报码号与 message。）
+ */
+function validateManifestText(text: string): LoadedManifest {
+  const dir = mkdtempSync(join(tmpdir(), "govio-manifest-save-"));
+  try {
+    const probe = join(dir, "model.yaml");
+    writeFileSync(probe, text, "utf8");
+    return loadManifest(probe);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 /** DSL 目录：metadataKeys 只下发一期键（phase1Keys；hint=doc），typeHints 来自默认规范包 types.allowed */
 function buildCatalog(): DslCatalog {
@@ -114,6 +162,8 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
     return {
       type: "ready",
       project: p.manifest.name,
+      // 稳定工程身份：客户端重连合并（store-merge）用它判「同一工程」，不靠 name
+      projectDir: relative(REPO_ROOT, p.dir).split("\\").join("/"),
       entry: p.entry,
       files: projectSources(p).map((s) => ({ path: s.path, text: s.text })),
       manifestFindings: p.manifestFindings,
@@ -230,7 +280,12 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
         send(ws, { type: "error", message: "ws 消息缺 type" });
         return;
       }
-      handle(msg);
+      try {
+        handle(msg);
+      } catch (e) {
+        // 兜底：任何未预料的抛错都降级成一条 error 消息，连接与进程继续存活
+        send(ws, { type: "error", message: `处理 ${msg.type} 失败：${e instanceof Error ? e.message : String(e)}` });
+      }
     });
     ws.on("close", () => sockets.delete(ws));
 
@@ -274,6 +329,13 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
             send(ws, { type: "project_error", code: "PROJECT_NONE", message: "当前没有打开的工程" });
             break;
           }
+          if (!isPlainStringMap(msg.drafts)) {
+            send(ws, { type: "error", message: "check 需要 drafts：值为字符串的普通对象" });
+            break;
+          }
+          // 前缀是 studio 既有约定 GOVIIO_*（与 web/vite.config.ts 的 GOVIIO_PROJECT、
+          // scripts/smoke-studio.ts 的提示同族）：改名必须三处一起改，否则调试日志静默失效。
+          // （src/reverse 的 GOVIO_CLI 是另一族既有约定，别混。）
           if (process.env.GOVIIO_DEBUG)
             console.error(`[ws] check drafts keys=${JSON.stringify(Object.keys(msg.drafts))}`);
           state.lastDrafts = { ...msg.drafts };
@@ -290,12 +352,49 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
             send(ws, { type: "project_error", code: "PROJECT_NONE", message: "当前没有打开的工程" });
             break;
           }
+          if (!isNonEmptyString(msg.path) || typeof msg.text !== "string") {
+            send(ws, { type: "error", message: "save 需要 path（非空字符串）与 text（字符串；允许空串＝清空文件）" });
+            break;
+          }
           const abs = resolveInProject(p, msg.path);
           if (!abs) {
             send(ws, { type: "error", message: `save 拒绝：${msg.path} 越出工程目录` });
             break;
           }
-          writeFileSync(abs, msg.text, "utf8");
+          const manifestSave = isManifestSaveTarget(p, abs);
+          // 清单写盘前先过契约：失败回 error、不写盘（保留磁盘上的上一份合法清单）
+          if (manifestSave) {
+            const checked = validateManifestText(msg.text);
+            if (!checked.manifest) {
+              const errs = checked.findings.filter((f) => f.severity === "error");
+              const detail = errs.map((f) => `${f.code} ${f.message}`).join("；");
+              send(ws, {
+                type: "error",
+                message: `model.yaml 未保存：工程清单校验失败${detail ? ` —— ${detail}` : ""}`,
+              });
+              break;
+            }
+          }
+          try {
+            writeFileSync(abs, msg.text, "utf8");
+          } catch (e) {
+            send(ws, { type: "error", message: `save 失败：${e instanceof Error ? e.message : String(e)}` });
+            break;
+          }
+          // 清单写盘后重载工程：设置面板保存的 paradigm / gate / targets 立即成为校验口径。
+          // 不走 switchProject（不广播 ready、不清 lastDrafts）—— 客户端其他未保存 draft 与
+          // 聊天上下文保持原样；entry 归一（cwd → 工程目录 → 仓库根）仍交给 loadProject。
+          if (manifestSave) {
+            try {
+              state.project = loadProject(p.dir);
+            } catch (e) {
+              send(ws, {
+                type: "error",
+                message: `model.yaml 已写盘，但工程重载失败：${e instanceof Error ? e.message : String(e)}`,
+              });
+              break;
+            }
+          }
           send(ws, { type: "saved", path: msg.path });
           break;
         }
@@ -460,6 +559,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
             const report = checkProject({
               manifestPath: p.manifestPath,
               manifest: p.manifest,
+              available: STUDIO_AVAILABLE,
               drafts: msg.drafts ?? {},
             });
             if (!report.ok || !report.manifest || !report.parsed?.json) {
