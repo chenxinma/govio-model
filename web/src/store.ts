@@ -8,7 +8,8 @@
  * 工程阶段（欢迎页 / 新建向导 / 三栏）：
  *   · phase=welcome：无当前工程（或未连接），欢迎页全屏；不渲染空三栏、不自动 check。
  *   · phase=loading：project_create / project_open 已发、等 ready（在欢迎页上叠 modal）。
- *   · phase=studio：ready 已到，三栏工作台；ingestReady 先清空旧工程状态再写入新工程。
+ *   · phase=studio：ready 已到，三栏工作台；ingestReady 用 mergeReadyFiles 合并磁盘与
+ *     当前 buffer（同一工程 = 重连，保留脏 draft 与 proposals；新工程全量换磁盘）。
  */
 import { create } from "zustand";
 import type { Finding, Severity } from "../../src/dsl/types.ts";
@@ -28,22 +29,12 @@ import type {
   WSServerMessage,
 } from "../../shared/ws-protocol.ts";
 import { newDbmlFileText, tableTemplate } from "./prompts.ts";
+import { mergeReadyFiles } from "./store-merge.ts";
+import type { FileBuffer, ManifestBuffer, ProposalOutcome } from "./types.ts";
 
-export interface FileBuffer {
-  /** 当前 buffer（编辑即脏） */
-  text: string;
-  /** 上次 save 成功时的文本 */
-  savedText: string;
-}
-
-export interface ManifestBuffer {
-  /** 清单文件路径（仓库根相对或绝对；save 直接回传） */
-  path: string;
-  /** 设置面板 textarea 当前文本 */
-  text: string;
-  /** 上次 ready / save 时的文本 */
-  savedText: string;
-}
+// 类型定义在 ./types.ts（不依赖 zustand，tests/ 的 node:test 可直接 import）；
+// 这里 re-export 保持组件侧 from "../store.ts" 的既有 import 路径不变。
+export type { FileBuffer, ManifestBuffer, ProposalOutcome } from "./types.ts";
 
 export type ToolStatus = "running" | "success" | "failure";
 
@@ -54,7 +45,6 @@ export type ChatItem =
   | { kind: "proposal"; proposal: WSProposal };
 
 export type AgentStatus = "idle" | "running" | "error";
-export type ProposalOutcome = "applied" | "discarded";
 
 /** 欢迎页 / 加载中 / 三栏工作台 */
 export type Phase = "welcome" | "loading" | "studio";
@@ -87,6 +77,8 @@ export interface LocateRequest {
 interface AppState {
   phase: Phase;
   project: string;
+  /** 工程身份（仓库根相对目录；来自 ready.projectDir）—— 比 name 稳定，重连合并靠它判同一工程 */
+  projectDir: string;
   entry: string;
   files: Record<string, FileBuffer>;
   activePath: string | null;
@@ -165,8 +157,9 @@ interface AppState {
   /** 服务端 /clear 后清屏：chat/proposals/状态一并清空 */
   clearChat: () => void;
   /**
-   * Apply 提案：在当前 buffer 上重放结构化变更 `change`（避免多个提案互相覆盖；
-   * 无 `change` 的旧提案退回写入 newText），切到该文件 tab 并定位首个改动行；
+   * Apply 提案：先拿提案自带 `baseText` 与当前 buffer 比对（不一致 = 提案已过期，
+   * 返回提示文案不落地）；然后在当前 buffer 上重放结构化变更 `change`（避免多个提案
+   * 互相覆盖；无 `change` 的旧提案退回写入 newText），切到该文件 tab 并定位首个改动行；
    * 写盘仍只走 save。返回错误文案（失败不一并吞掉），成功返回 null。
    */
   applyProposal: (p: WSProposal) => string | null;
@@ -230,6 +223,7 @@ function resetProjectState() {
 export const useStore = create<AppState>()((set, get) => ({
   phase: "welcome",
   project: "",
+  projectDir: "",
   entry: "",
   files: {},
   activePath: null,
@@ -327,17 +321,30 @@ export const useStore = create<AppState>()((set, get) => ({
   },
 
   ingestReady: (msg) => {
-    const files: Record<string, FileBuffer> = {};
-    for (const f of msg.files) files[f.path] = { text: f.text, savedText: f.text };
-    const manifest: ManifestBuffer | null = msg.manifest
-      ? { path: msg.manifest.path, text: msg.manifest.text, savedText: msg.manifest.text }
-      : null;
+    const prev = get();
+    // ws 重连会再发一次 ready：同一工程走合并（保脏 buffer / 提案），不重建
+    const merged = mergeReadyFiles(
+      {
+        project: prev.project,
+        files: prev.files,
+        proposals: prev.proposals,
+        handledProposals: prev.handledProposals,
+        manifest: prev.manifest,
+        projectDir: prev.projectDir,
+      },
+      msg
+    );
+    const files = merged.files;
+    const manifest: ManifestBuffer | null = merged.manifest;
     set({
       ...resetProjectState(),
       phase: "studio",
       project: msg.project,
+      projectDir: msg.projectDir ?? "",
       entry: msg.entry,
       files,
+      proposals: merged.proposals,
+      handledProposals: merged.handledProposals,
       activePath: files[msg.entry] ? msg.entry : (Object.keys(files)[0] ?? null),
       findings: msg.manifestFindings,
       pendingProject: null,
@@ -392,7 +399,16 @@ export const useStore = create<AppState>()((set, get) => ({
     }),
 
   applyProposal: (p) => {
-    const prev = get().files[p.path]?.text ?? "";
+    const buf = get().files[p.path];
+    const prev = buf?.text ?? "";
+    // 过期保护：服务端在提案时把目标文件全文塞进 baseText（旧服务端缺省）。
+    // 这里用 **baseText 文本比对**，不在浏览器端算 baseHash：applyProposal 是同步
+    // store action（直接返回错误文案），crypto.subtle.digest 只有异步版，为比对一行
+    // 文本把整条 Apply 链改成 Promise 不划算；baseText 就是哈希的原文，等值比较与
+    // sha256 比对等价（hash 只是省传输的体积优化）。换行差异（CRLF/LF）在编辑器里
+    // 被 CodeMirror 归一成 LF，故比对前先归一，免得把仅行尾不同判成过期。
+    if (buf !== undefined && p.baseText !== undefined && normalizeEol(p.baseText) !== normalizeEol(prev))
+      return "提案已过期（目标文件在提案后已变化），请让 Agent 重新提案";
     let next = p.newText;
     if (p.change) {
       const r = applyDslOp(prev, p.change);
@@ -486,6 +502,9 @@ export const useStore = create<AppState>()((set, get) => ({
   beginProject: (kind, label) =>
     set((s) => ({
       phase: "loading",
+      // 显式 create / open = 换工程：清掉旧身份，重连合并绝不把旧 draft 带进新工程
+      project: "",
+      projectDir: "",
       pendingProject: {
         kind,
         label,
@@ -543,10 +562,15 @@ export const useStore = create<AppState>()((set, get) => ({
     })),
 }));
 
+/** 行尾归一（CRLF/CR → LF）：过期保护与定位都按「逻辑行」比较，不因行尾判不同 */
+function normalizeEol(text: string): string {
+  return text.replace(/\r\n?/g, "\n");
+}
+
 /** 首个差异行（1-based）；相同则返回末行+1，供 Apply 后定位 */
 function firstChangedLine(before: string, after: string): number {
-  const a = before.replace(/\r\n?/g, "\n").split("\n");
-  const b = after.replace(/\r\n?/g, "\n").split("\n");
+  const a = normalizeEol(before).split("\n");
+  const b = normalizeEol(after).split("\n");
   const n = Math.min(a.length, b.length);
   for (let i = 0; i < n; i++) if (a[i] !== b[i]) return i + 1;
   return n + 1;

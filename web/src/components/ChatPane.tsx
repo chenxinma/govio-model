@@ -1,8 +1,8 @@
 /**
  * 右栏 chat：消息流 + proposal 卡片（Apply/Discard）+ 输入框。
  * user = sans 卡片；assistant = serif 流式正文；tool_start/end = mono 小行（✓/✗）。
- * Apply 把提案文本写入 draft buffer（baseHash 比对，过期二次确认）→ 触发 check；
- * 永不直接写盘。
+ * Apply 把提案文本写入 draft buffer（提案自带 baseText 与当前 buffer 比对，已过期则拒绝
+ * 并提示重新提案）→ 触发 check；永不直接写盘。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
