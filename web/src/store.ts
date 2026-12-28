@@ -77,7 +77,7 @@ export interface LocateRequest {
 interface AppState {
   phase: Phase;
   project: string;
-  /** 工程身份（仓库根相对目录；来自 ready.projectDir）—— 比 name 稳定，重连合并靠它判同一工程 */
+  /** 工程身份（数据根相对目录；来自 ready.projectDir）—— 比 name 稳定，重连合并靠它判同一工程 */
   projectDir: string;
   entry: string;
   files: Record<string, FileBuffer>;

@@ -123,7 +123,7 @@ export function projectSources(project: Project): DslSource[] {
 
 /**
  * 扫描 `models/<slug>/model.yaml` 列出工程（唯一来源，不维护登记文件）。
- * `dir` 统一为仓库根相对 POSIX 路径（`models/<slug>`）；按 `name` 排序（同 name 按 dir）。
+ * `dir` 统一为数据根相对 POSIX 路径（`models/<slug>`）；按 `name` 排序（同 name 按 dir）。
  * 清单不可读/非法的目录跳过（不猜默认值，不影响其余工程）。
  */
 export function listProjects(): ProjectSummary[] {

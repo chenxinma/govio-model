@@ -173,6 +173,9 @@ async function create(tools: ToolDefinition[], project: Project, gen: number, mo
   // 动态 import：pi 运行时只在首次 prompt 时加载（dev/serve 启动不等模型配置）。
   // cwd = 数据根：read 工具按 cwd 解析相对路径，必须与工程/会话的落盘处一致；
   // 数据根在 project.ts 加载时定格（= 启动 server 的 cwd 或 GOVIO_HOME），不是 vite 的 web/。
+  // 边界：工程在数据根**之外**时（npx 用 --project 指包内样例、或 GOVIO_HOME 指别处），
+  // pi 的 read 工具仍按 cwd（数据根）解相对路径 —— 读不到工程文件，要读需用绝对路径；
+  // govio 三工具走 resolveInProject（按工程目录），不受这条限制。
   const {
     createAgentSession, DefaultResourceLoader, SessionManager, getAgentDir,
   } = await import("@earendil-works/pi-coding-agent");

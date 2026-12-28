@@ -99,9 +99,9 @@ export type NewProjectSource =
 export interface ProjectSummary {
   /** manifest `name` 原样 */
   name: string;
-  /** 仓库根相对 POSIX 路径：`models/<slug>` */
+  /** 数据根相对 POSIX 路径：`models/<slug>` */
   dir: string;
-  /** manifest `inputs.entry` 原样（仓库根相对或工程相对，与 ready.entry 同源） */
+  /** manifest `inputs.entry` 原样（数据根相对或工程相对，与 ready.entry 同源） */
   entry: string;
 }
 
@@ -162,7 +162,7 @@ export type WSServerMessage =
   | {
       type: "ready";
       project: string;
-      /** 工程身份（仓库根相对 POSIX 目录，如 models/sample）：重连合并靠它判同一工程，
+      /** 工程身份（数据根相对 POSIX 目录，如 models/sample）：重连合并靠它判同一工程，
        *  比 name 稳定（同名工程 / 改 name 不会错并或误拆）。旧服务端缺省。 */
       projectDir?: string;
       entry: string;

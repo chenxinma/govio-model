@@ -6,7 +6,7 @@
  * —— 编辑中的行连同光标一起消失，且没有任何提示。所以同一工程的 `ready` 只做
  * 「磁盘 + 脏 buffer」合并，不重建。
  *
- * 工程身份：优先比 `projectDir`（仓库根相对目录，稳定），旧服务端没有该字段时
+ * 工程身份：优先比 `projectDir`（数据根相对目录，稳定），旧服务端没有该字段时
  * 回退比 `project`（manifest name）。只比 name 会在两个方向出错：同名工程串 draft、
  * 改名后重连被判成换工程而丢 draft。
  *
@@ -31,7 +31,7 @@ import type { WSProposal, WSServerMessage } from "../../shared/ws-protocol.ts";
 export interface ReadyMergePrev {
   /** 当前工程名（空串 = 尚未进入任何工程） */
   project: string;
-  /** 当前工程目录（仓库根相对，空串 = 未知 / 旧服务端） */
+  /** 当前工程目录（数据根相对，空串 = 未知 / 旧服务端） */
   projectDir: string;
   files: Record<string, FileBuffer>;
   manifest: ManifestBuffer | null;
