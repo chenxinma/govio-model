@@ -20,9 +20,8 @@ import {
   applyDslOp, findTableBlock, renderTableBlock,
   type DslOp, type RefSpec, type TableSpec,
 } from "../src/dsl/render.ts";
-import { resolveInProject, projectSources, REPO_ROOT } from "./project.ts";
+import { resolveInProject, projectSources, projectDirPrefix } from "./project.ts";
 import type { Project } from "./project.ts";
-import { relative } from "node:path";
 import { runnerFromEnv } from "../src/reverse/cli.ts";
 import type { CliRunner } from "../src/reverse/cli.ts";
 import { reverseSource } from "../src/reverse/pipeline.ts";
@@ -349,10 +348,7 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
       const project = deps.getProject();
       if (!project) return textResult(NO_PROJECT);
       const runner = deps.reverseRunner ? deps.reverseRunner() : runnerFromEnv();
-      const relDir = (() => {
-        const rel = relative(REPO_ROOT, project.dir).split("\\").join("/");
-        return rel === "" || rel.startsWith("..") ? "" : rel + "/";
-      })();
+      const relDir = projectDirPrefix(project.dir);
       const datasource = params.datasource;
       const result = reverseSource({
         runner,

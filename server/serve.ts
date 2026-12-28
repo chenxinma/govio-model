@@ -3,6 +3,8 @@
  *
  * dev：vite（5173）把 /ws 代理到本端口；prod：`npm run serve` 直接开本端口。
  * 用法：node server/serve.ts [--project models/sample] [--port 5175] [--host 127.0.0.1]
+ * 环境变量：GOVIO_HOME = 数据根（models/ 与 .govio-model/sessions/ 的落盘处），缺省 = 启动 cwd；
+ * 资产（web/dist、config/、skills/）始终在安装包内，不随它移动。
  *
  * `--project` 可选（§9 裁决 #5）：不带时**不 loadProject**，直接进欢迎态
  * （无当前工程，等待客户端 project_create / project_open）；带了则行为与原先一致。
@@ -14,7 +16,7 @@ import { createServer } from "node:http";
 import { createReadStream, existsSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadProject } from "./project.ts";
+import { loadProject, resolveProjectArg } from "./project.ts";
 import { resolveStaticPath } from "./static-path.ts";
 import { setupWebSocket } from "./ws-handler.ts";
 
@@ -65,7 +67,8 @@ function serveStatic(req: import("node:http").IncomingMessage, res: import("node
   stream.pipe(res);
 }
 
-const project = PROJECT ? loadProject(PROJECT) : null;
+// `--project` 解析顺序 cwd → 数据根（GOVIO_HOME）→ 包根（npx 样例工程），见 resolveProjectArg
+const project = PROJECT ? loadProject(resolveProjectArg(PROJECT)) : null;
 const server = createServer(serveStatic);
 setupWebSocket(server, project);
 server.listen(PORT, HOST, () => {

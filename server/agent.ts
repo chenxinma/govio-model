@@ -7,7 +7,8 @@
  *   · tools 白名单只放 read + 三个 govio 工具：**Agent 不能绕开 draft 模型直接写盘**
  *     （edit/write/bash 不在白名单里），模型修改只能走 proposal → 用户 Apply。
  *   · 会话懒创建（首次 prompt 才建）：模型未配置时画布/校验链不受影响，chat 栏降级提示。
- *   · 会话按工程隔离：目录 `.govio-model/sessions/<project-key>/`；打开工程时从该目录
+ *   · 会话按工程隔离：目录 `<数据根>/.govio-model/sessions/<project-key>/`（数据根 = GOVIO_HOME ??
+ *     启动 cwd，与 govio-map 的 `<cwd>/.govio/sessions/` 分目录，互不相干）；打开工程时从该目录
  *     最近会话文件回放历史到 chat（`loadProjectHistory`，不需要加载 pi 运行时/模型配置），
  *     首次 prompt 时用 `SessionManager.continueRecent` 续写同一会话。
  */
@@ -17,7 +18,7 @@ import { isAbsolute, join, relative } from "node:path";
 import type {
   AgentSession, ToolDefinition, DefaultResourceLoader, SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { REPO_ROOT } from "./project.ts";
+import { DATA_ROOT, REPO_ROOT } from "./project.ts";
 import type { Project } from "./project.ts";
 import type { WSChatHistoryItem } from "../shared/ws-protocol.ts";
 
@@ -42,14 +43,14 @@ let pending: Promise<AgentSession> | null = null;
 /** 会话代际：resetSession 自增，使切换前发起但未完成的 create 不落成单例 */
 let generation = 0;
 
-/** 工程专属 session 目录：仓库内用仓库相对路径做 key，仓库外用绝对路径 hash */
+/** 工程专属 session 目录：数据根内用数据根相对路径做 key，数据根外用绝对路径 hash */
 export function projectSessionDir(project: Project): string {
-  const rel = relative(REPO_ROOT, project.dir).split("\\").join("/");
+  const rel = relative(DATA_ROOT, project.dir).split("\\").join("/");
   const inside = rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
   const key = inside
     ? rel.replace(/[^a-zA-Z0-9._-]+/g, "__")
     : "abs-" + createHash("sha256").update(project.dir).digest("hex").slice(0, 12);
-  return join(REPO_ROOT, ".govio-model", "sessions", key);
+  return join(DATA_ROOT, ".govio-model", "sessions", key);
 }
 
 interface PiMessageLike {
@@ -170,11 +171,12 @@ export function archiveProjectHistory(project: Project): void {
 
 async function create(tools: ToolDefinition[], project: Project, gen: number, modelSpec?: { provider: string; modelId: string }): Promise<AgentSession> {
   // 动态 import：pi 运行时只在首次 prompt 时加载（dev/serve 启动不等模型配置）。
-  // cwd 固定仓库根：dev 形态下 vite 的 cwd 是 web/，不能用 process.cwd()。
+  // cwd = 数据根：read 工具按 cwd 解析相对路径，必须与工程/会话的落盘处一致；
+  // 数据根在 project.ts 加载时定格（= 启动 server 的 cwd 或 GOVIO_HOME），不是 vite 的 web/。
   const {
     createAgentSession, DefaultResourceLoader, SessionManager, getAgentDir,
   } = await import("@earendil-works/pi-coding-agent");
-  const cwd = REPO_ROOT;
+  const cwd = DATA_ROOT;
   const resourceLoader = new DefaultResourceLoader({
     cwd,
     agentDir: getAgentDir(),

@@ -17,9 +17,10 @@
  *     工程）时连接**不发 ready**（不另立 welcome 消息，客户端以「已连接但无 ready」进入
  *     欢迎态并主动发 `project_list`）。`project_create` / `project_open` 成功后服务端向
  *     所有连接广播新的 `ready`（含 catalog），客户端据此切工程。
- *   · `ProjectSummary.dir` 统一为**仓库根相对 POSIX 路径**（形如 `models/<slug>`）；
- *     `entry` 为 manifest `inputs.entry` 原样（新建工程写仓库根相对 `models/<slug>/<file>`）。
- *     `project_open` 的 `dir` 接受仓库根相对或绝对路径，但服务端只允许 `models/*` 下的
+ *   · `ProjectSummary.dir` 统一为**数据根相对 POSIX 路径**（形如 `models/<slug>`；数据根 =
+ *     GOVIO_HOME ?? 启动 cwd）；
+ *     `entry` 为 manifest `inputs.entry` 原样（新建工程写数据根相对 `models/<slug>/<file>`）。
+ *     `project_open` 的 `dir` 接受数据根相对或绝对路径，但服务端只允许 `models/*` 下的
  *     直接子目录（resolve + realpath 前缀检查，防 `..` 与符号链接越界）。
  *   · `project_error` 的 code 约定：`PROJECT_NAME_INVALID` / `PROJECT_ENTRY_INVALID` /
  *     `PROJECT_SOURCE_INVALID` / `PROJECT_EXISTS` / `PROJECT_NOT_FOUND` /

@@ -30,7 +30,7 @@ import { loadManifest } from "../src/project/manifest.ts";
 import type { LoadedManifest } from "../src/project/manifest.ts";
 import {
   createProject, listProjects, loadProject, manifestClientPath, openProject, projectSources,
-  resolveInProject, ProjectError, REPO_ROOT,
+  resolveInProject, ProjectError, REPO_ROOT, dataClientPath, projectDirPrefix,
 } from "./project.ts";
 import type { Project } from "./project.ts";
 import { runCheck, STUDIO_AVAILABLE } from "./check-bridge.ts";
@@ -163,7 +163,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
       type: "ready",
       project: p.manifest.name,
       // 稳定工程身份：客户端重连合并（store-merge）用它判「同一工程」，不靠 name
-      projectDir: relative(REPO_ROOT, p.dir).split("\\").join("/"),
+      projectDir: dataClientPath(p.dir),
       entry: p.entry,
       files: projectSources(p).map((s) => ({ path: s.path, text: s.text })),
       manifestFindings: p.manifestFindings,
@@ -501,8 +501,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
             ? msg.tables.filter((t): t is string => typeof t === "string" && t.trim() !== "").map((t) => t.trim())
             : [];
           try {
-            const rel = relative(REPO_ROOT, p.dir).split("\\").join("/");
-            const relDir = rel === "" || rel.startsWith("..") ? "" : rel + "/";
+            const relDir = projectDirPrefix(p.dir);
             const result = reverseSource({
               runner: opts.reverseRunner ? opts.reverseRunner() : runnerFromEnv(),
               datasource,

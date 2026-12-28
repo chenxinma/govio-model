@@ -1,8 +1,12 @@
 /**
  * 工程装载 + 工程管理（列表 / 新建 / 打开）：model.yaml → manifest + 闭包文件清单 + 保存守卫。
  *
- * 路径纪律：manifest 的 inputs.entry 是**仓库根相对**路径（样例：models/sample/main.dbml），
- * 服务端 cwd = 仓库根；对外（ws / 工具参数）一律用工程相对路径，落盘前经 resolveInProject 守卫。
+ * 路径纪律：manifest 的 inputs.entry 是**数据根相对**路径（样例：models/sample/main.dbml），
+ * 数据根 = GOVIO_HOME ?? 启动 server 的 cwd（dev 从仓库根启动时两者重合）；
+ * 对外（ws / 工具参数）一律用工程相对路径，落盘前经 resolveInProject 守卫。
+ *
+ * 资产与数据分家：web/dist、config/、skills/ 按 REPO_ROOT（安装包内，不可挪）；
+ * models/ 与 .govio-model/sessions/ 按 DATA_ROOT（用户数据，随 cwd/GOVIO_HOME 走）。
  *
  * 工程管理（studio 欢迎页 / 新建 / 切换）：
  *   · 唯一来源 = 扫描 `models/<slug>/model.yaml`（不维护 recent.json / 排序字段；按 name 排序，确定性）；
@@ -27,15 +31,25 @@ export interface Project {
   dir: string;
   manifestPath: string;
   manifest: ModelManifest;
-  /** 仓库根相对的入口路径（manifest.inputs.entry 原样；entry 归一后可能为绝对路径） */
+  /** 数据根相对的入口路径（manifest.inputs.entry 原样；entry 归一后可能为绝对路径） */
   entry: string;
   manifestFindings: Finding[];
 }
 
-/** 仓库根（server/ 的上一级）；serve 与工具解析相对路径都用它 */
+/** 仓库根（server/ 的上一级，= 安装包根）；只用于**资产**（web/dist、config/、skills/） */
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-/** 允许的工程根目录：`models/`（list / create / open 的唯一合法范围） */
-export const MODELS_ROOT = resolve(REPO_ROOT, "models");
+
+/**
+ * 数据根：models/ 与 .govio-model/sessions/ 的落盘处。GOVIO_HOME 显式指定，否则启动 cwd。
+ * npx 下 cwd 是用户工作目录（数据不落进 npx 缓存，清缓存不丢工程/会话）；
+ * dev 从仓库根启动时与 REPO_ROOT 重合，行为与改动前一致。
+ */
+export const DATA_ROOT = process.env.GOVIO_HOME?.trim()
+  ? resolve(process.env.GOVIO_HOME.trim())
+  : process.cwd();
+
+/** 允许的工程根目录：`<数据根>/models/`（list / create / open 的唯一合法范围） */
+export const MODELS_ROOT = resolve(DATA_ROOT, "models");
 
 /** 工程管理失败（ws-handler 映射成 `project_error`，code 见 shared/ws-protocol.ts） */
 export class ProjectError extends Error {
@@ -50,11 +64,20 @@ export class ProjectError extends Error {
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const toPosix = (p: string): string => p.split("\\").join("/");
 
-/** 清单路径对外形态：仓库内用仓库根相对 POSIX（models/x/model.yaml），仓库外用绝对 POSIX */
-export function manifestClientPath(manifestPath: string): string {
-  const rel = toPosix(relative(REPO_ROOT, manifestPath));
+/**
+ * 对外路径形态：数据根内用数据根相对 POSIX（models/x/model.yaml），数据根外
+ * （npx 包内样例工程等）用绝对 POSIX。清单、ready.projectDir 都走它 —— 同一规则
+ * 才能让客户端重连合并（store-merge 按 projectDir 判同一工程）稳定。
+ */
+export function dataClientPath(absPath: string): string {
+  const rel = toPosix(relative(DATA_ROOT, absPath));
   if (rel !== "" && !rel.startsWith("..") && !rel.startsWith("/") && !/^[A-Za-z]:/.test(rel)) return rel;
-  return toPosix(manifestPath);
+  return toPosix(absPath);
+}
+
+/** 清单路径对外形态（= dataClientPath；保留名字，ws-handler 语义上就是清单） */
+export function manifestClientPath(manifestPath: string): string {
+  return dataClientPath(manifestPath);
 }
 
 export function loadProject(dirArg: string): Project {
@@ -66,12 +89,14 @@ export function loadProject(dirArg: string): Project {
       `工程清单加载失败：${loaded.findings.map((f) => `${f.code} ${f.message}`).join("；")}`
     );
 
-  // entry 多形态归一：仓库样例写**仓库根相对**（models/sample/main.dbml），独立工程写
+  // entry 多形态归一：样例写**数据根相对**（models/sample/main.dbml），独立工程写
   // **工程目录相对**（smoke.dbml），dev 形态下 cwd 又是 web/。按 cwd → 工程目录 →
-  // 仓库根顺序找真实存在的那个，改写为绝对路径——内核从此 cwd 无关。
+  // 数据根 → 仓库根（npx 包内样例）顺序找真实存在的那个，改写为绝对路径——内核从此 cwd 无关。
   let manifest = loaded.manifest;
   let entry = manifest.inputs.entry;
-  const candidates = [resolve(entry), resolve(dir, entry), resolve(REPO_ROOT, entry)];
+  const candidates = [
+    resolve(entry), resolve(dir, entry), resolve(DATA_ROOT, entry), resolve(REPO_ROOT, entry),
+  ];
   const hit = candidates.find((c) => existsSync(c));
   if (hit && hit !== resolve(entry)) {
     entry = hit;
@@ -225,8 +250,8 @@ export function openProject(dirArg: string): Project {
   if (typeof dirArg !== "string" || dirArg.trim() === "")
     throw new ProjectError("PROJECT_OUT_OF_SCOPE", "project_open 拒绝：工程目录不能为空");
   const raw = dirArg.trim().split("\\").join("/");
-  const abs = resolve(REPO_ROOT, raw);
-  const rel = toPosix(relative(REPO_ROOT, abs));
+  const abs = resolve(DATA_ROOT, raw);
+  const rel = toPosix(relative(DATA_ROOT, abs));
   const segs = rel.split("/");
   if (
     segs.length !== 2 || segs[0] !== "models" ||
@@ -339,14 +364,34 @@ function formatFindings(findings: Finding[]): string {
 
 /**
  * 保存守卫：工程相对路径 → 绝对路径；越出工程目录返回 null（防路径穿越）。
- * 入参允许仓库根相对（manifest entry 的形状）也允许工程内相对。
+ * 入参允许数据根相对（manifest entry 的形状）也允许工程内相对。
  */
 export function resolveInProject(project: Project, rel: string): string | null {
   const norm = rel.split("\\").join("/");
-  const candidates = [resolve(REPO_ROOT, norm), resolve(project.dir, norm)];
+  // 三个根都试：数据根（models/x 形态）、仓库根（旧样例形态）、工程目录本身；
+  // 谁都逃不出下面的 project.dir 前缀守卫，多一个候选不多一分风险。
+  const candidates = [resolve(DATA_ROOT, norm), resolve(REPO_ROOT, norm), resolve(project.dir, norm)];
   for (const abs of candidates) {
     const prefix = project.dir.endsWith(sep) ? project.dir : project.dir + sep;
     if (abs === project.dir || abs.startsWith(prefix)) return abs;
   }
   return null;
+}
+
+/**
+ * `--project` 参数解析：cwd → 数据根（GOVIO_HOME）→ 仓库根（npx 包内样例工程）。
+ * 都找不到时返回 cwd 形态，让 loadProject 按它报「清单不存在」。
+ */
+export function resolveProjectArg(arg: string): string {
+  const candidates = [resolve(arg), resolve(DATA_ROOT, arg), resolve(REPO_ROOT, arg)];
+  return candidates.find((c) => existsSync(join(c, "model.yaml"))) ?? resolve(arg);
+}
+
+/**
+ * 工程目录在数据根内的相对前缀（`models/x/`）；不在数据根内（npx 包内样例）→ ""，
+ * 调用方退回工程根相对。逆向提案路径的两处同形逻辑共用它。
+ */
+export function projectDirPrefix(dir: string): string {
+  const rel = toPosix(relative(DATA_ROOT, dir));
+  return rel === "" || rel.startsWith("..") || rel.startsWith("/") || /^[A-Za-z]:/.test(rel) ? "" : rel + "/";
 }

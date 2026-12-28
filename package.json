@@ -41,7 +41,7 @@
     "verify:web": "npm --prefix web run typecheck",
     "verify:catalog": "node scripts/check-docs.cjs",
     "verify:types": "npm run typecheck",
-    "verify:project": "node --test \"tests/project/manifest.test.ts\"",
+    "verify:project": "node --test \"tests/project/manifest.test.ts\" \"tests/project/data-root.test.ts\"",
     "verify:a6": "node --test \"tests/contracts/dbml-core.test.mjs\"",
     "verify:ddl": "node scripts/verify-ddl.ts && node --test \"tests/ddl/*.test.ts\"",
     "verify:dsl": "node --test \"tests/dsl/dsl.test.ts\" \"tests/dsl/metadata.test.ts\"",
