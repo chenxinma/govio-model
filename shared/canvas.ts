@@ -109,3 +109,26 @@ export function tableOfFinding(
 ): string | null {
   return tableAtLine(anchors, finding.path, finding.line);
 }
+
+/**
+ * TableNode 三个锚点的 id（画布唯一来源）：`refEdgeHandles()` 与 CanvasPane 的
+ * `<Handle id>` 共用同一份常量 —— 两边字符串一旦漂移，React Flow 会报 008 且边静默消失。
+ */
+export const TABLE_HANDLE_IDS = {
+  source: "source-right",
+  targetLeft: "target-left",
+  targetTop: "target-top",
+} as const;
+
+/**
+ * 表关系边的端点（画布唯一来源）：自表关联（两端同一节点）固定 right→top，绕出卡片
+ * 而不是横穿自身；普通跨表关联 right→left。两个分支都**显式**给 handle id ——
+ * 节点上多了一个 top target 后，缺省 id 的边会取「该类型第一个 handle」，
+ * 不写死 target-left 的普通边会被顶部锚点抢走。
+ */
+export function refEdgeHandles(source: string, target: string): { sourceHandle: string; targetHandle: string } {
+  return {
+    sourceHandle: TABLE_HANDLE_IDS.source,
+    targetHandle: source === target ? TABLE_HANDLE_IDS.targetTop : TABLE_HANDLE_IDS.targetLeft,
+  };
+}

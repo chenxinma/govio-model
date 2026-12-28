@@ -14,7 +14,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CANVAS_VIEWS, anchorOfTable, groupOf, sortGroups, tableAtLine, tableOfFinding, viewLayout } from "../shared/canvas.ts";
+import { CANVAS_VIEWS, anchorOfTable, groupOf, refEdgeHandles, sortGroups, tableAtLine, tableOfFinding, viewLayout } from "../shared/canvas.ts";
 import { collectSources, parseModel } from "../src/dsl/parse.ts";
 import { buildPositions, toAnchorSet } from "../src/dsl/positions.ts";
 import type { AnchorSet } from "../src/dsl/positions.ts";
@@ -126,6 +126,20 @@ const layers = sortGroups([...sampleTables.map((t) => groupOf(t.metadata, "layer
 ok(JSON.stringify(layers) === JSON.stringify(["source", "mart"]), "分层分组序（source → vault → mart，非字典序）", layers.join(","));
 ok(groupOf(undefined, "domain") === "未分组", "缺 domain 键归「未分组」，不猜");
 ok(groupOf(undefined, "none") === "", "概念视图不分组的键为空串");
+
+// ---- 4b) 表关系边端点（自表关联 right→top，普通跨表 right→left）----
+const selfEdge = refEdgeHandles("table:customer", "table:customer");
+const crossEdge = refEdgeHandles("table:orders", "table:customer");
+ok(
+  selfEdge.sourceHandle === "source-right" && selfEdge.targetHandle === "target-top",
+  "自表关联固定 right→top（不横穿自身卡片）",
+  `${selfEdge.sourceHandle} → ${selfEdge.targetHandle}`
+);
+ok(
+  crossEdge.sourceHandle === "source-right" && crossEdge.targetHandle === "target-left",
+  "普通跨表关联仍是 right→left（多一个 top target 后不会被顶部锚点抢走）",
+  `${crossEdge.sourceHandle} → ${crossEdge.targetHandle}`
+);
 
 // ---- 5) 矩阵视图：如实声明延后，不阻塞 ----
 console.log("  note | 矩阵视图（业务过程 × 实体/表）按 roadmap §7 第 4 行延后；说明书第 2 节表格已可出，不阻塞 A5");
