@@ -68,6 +68,11 @@ interface StudioState {
   lastDrafts: Record<string, string>;
   /** 用户指定的模型（跨会话/工程保留；下次创建会话时应用） */
   selectedModel?: { provider: string; modelId: string };
+  /**
+   * 本轮（一次 prompt → agent_end）已提过修改的表：`<file>\u0000<table>`。
+   * agent_start 清空；工具生成提案前占坑，占不到就拒绝（同表一轮只改一次）。
+   */
+  turnTouchedTables: Set<string>;
 }
 
 /** 非空字符串（去空白后仍有内容）：save 的 path/text、drafts 的值都按这条判 */
@@ -132,7 +137,7 @@ function buildCatalog(): DslCatalog {
 export function setupWebSocket(server: Server, project: Project | null, opts: SetupWebSocketOptions = {}): void {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
   const sockets = new Set<WebSocket>();
-  const state: StudioState = { project, lastDrafts: {} };
+  const state: StudioState = { project, lastDrafts: {}, turnTouchedTables: new Set() };
   let catalogCache: DslCatalog | null = null;
   const getCatalog = (): DslCatalog => (catalogCache ??= buildCatalog());
   const currentModel = (): { provider: string; modelId: string } | undefined =>
@@ -193,6 +198,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
     if (old?.isStreaming) void old.abort().catch(() => undefined);
     state.project = next;
     state.lastDrafts = {};
+    state.turnTouchedTables.clear();
     resetSession();
     unsubscribeSession?.();
     unsubscribeSession = null;
@@ -209,6 +215,13 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
       return runCheck(p, drafts);
     },
     pushProposal: (proposal) => broadcast({ type: "proposal", proposal }),
+    // 轮内同表一次：agent_start 清空，本轮第一次改某张表时占坑
+    claimTableChange: (file, table) => {
+      const key = `${file}\u0000${table}`;
+      if (state.turnTouchedTables.has(key)) return false;
+      state.turnTouchedTables.add(key);
+      return true;
+    },
     ...(opts.reverseRunner ? { reverseRunner: opts.reverseRunner } : {}),
   });
 
@@ -223,6 +236,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
       unsubscribeSession = s.subscribe((event) => {
         switch (event.type) {
           case "agent_start":
+            state.turnTouchedTables.clear();
             broadcast({ type: "agent_start" });
             break;
           case "message_update":
@@ -439,6 +453,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
           subscribedFor = null;
           archiveProjectHistory(p);
           state.lastDrafts = {};
+          state.turnTouchedTables.clear();
           broadcast({ type: "chat_cleared" });
           broadcast({ type: "chat_status", status: "idle" });
           break;

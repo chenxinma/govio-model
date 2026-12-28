@@ -1,8 +1,8 @@
 /**
  * 右栏 chat：消息流 + proposal 卡片（Apply/Discard）+ 输入框。
  * user = sans 卡片；assistant = serif 流式正文；tool_start/end = mono 小行（✓/✗）。
- * Apply 把提案文本写入 draft buffer（提案自带 baseText 与当前 buffer 比对，已过期则拒绝
- * 并提示重新提案）→ 触发 check；永不直接写盘。
+ * Apply 把提案文本写入 draft buffer（基底在本会话自己 Apply 出来的文本链上即可重放，
+ * 外部改动才判过期）→ 触发 check；永不直接写盘。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
@@ -11,7 +11,7 @@ import { filterCommands, loadCommands, parseSlashCommand } from "../commands/reg
 import type { CommandContext, SlashCommand } from "../commands/types.ts";
 import { diffLines } from "../diff.ts";
 import { severityClass, severityLetter } from "../severity.ts";
-import { useStore, type ChatItem } from "../store.ts";
+import { useStore, type BatchApplyItem, type ChatItem } from "../store.ts";
 import { SAMPLE_PROMPTS } from "../prompts.ts";
 import { send } from "../ws.ts";
 import type { WSProposal } from "../../../shared/ws-protocol.ts";
@@ -92,6 +92,50 @@ function ProposalCard({ proposal }: { proposal: WSProposal }) {
         <span className="proposal-handled t-caption">
           {outcome === "applied" ? "已应用到 draft（未写盘）" : "已丢弃"}
         </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 批量应用入口：≥2 条待审提案时出现。全部应用完给一行汇总（成功/过期/失败各几条，
+ * 未应用的逐条说明原因），不逐条弹提示。
+ */
+function BatchApplyBar() {
+  const proposals = useStore((s) => s.proposals);
+  const handled = useStore((s) => s.handledProposals);
+  const applyProposals = useStore((s) => s.applyProposals);
+  const [result, setResult] = useState<BatchApplyItem[] | null>(null);
+
+  const pending = proposals.filter((p) => handled[p.id] === undefined);
+  if (pending.length < 2 && result === null) return null;
+
+  const onApplyAll = (): void => {
+    setResult(applyProposals(pending.map((p) => p.id)));
+  };
+
+  const applied = result?.filter((r) => r.status === "applied").length ?? 0;
+  const skipped = result?.filter((r) => r.status !== "applied") ?? [];
+
+  return (
+    <div className="proposal-batch t-caption">
+      {pending.length >= 2 && (
+        <div className="proposal-batch-row">
+          <button type="button" className="button-small" onClick={onApplyAll}>
+            应用全部待审提案（{pending.length}）
+          </button>
+          <span className="t-subtle">多张表的修改一次性写进 draft（仍由你 Save 落盘）</span>
+        </div>
+      )}
+      {result !== null && (
+        <div className="proposal-batch-result" role="status">
+          <span>已应用 {applied} 条</span>
+          {skipped.map((r) => (
+            <div key={r.id} className="t-subtle">
+              未应用：{r.message ?? r.status}
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -244,6 +288,7 @@ export function ChatPane() {
         {chat.map((item, i) => (
           <ChatRow key={i} item={item} />
         ))}
+        <BatchApplyBar />
       </div>
 
       {agentStatus === "running" && (

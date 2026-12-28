@@ -36,6 +36,12 @@ export interface ToolDeps {
   runCheck(drafts: Record<string, string>): WSCheckResult;
   pushProposal(proposal: WSProposal): void;
   /**
+   * 轮内同表一次：同一轮（一次 prompt → agent_end）里，同一张表只允许一次修改提案。
+   * 返回 false = 本轮该表已提过修改，调用方拒绝并让模型把改动合并成一次。
+   * 缺省（未注入）= 不限制（单测/旧接线兼容）。
+   */
+  claimTableChange?(file: string, table: string): boolean;
+  /**
    * 逆向用的 govio-cli 通道（M6）。缺省 = 按环境变量构造：
    * `GOVIO_CLI_STUB_SCRIPT`（CI，不连库）或 `GOVIO_CLI`（默认 govio-cli）。
    * 凭据只在 CLI 侧 —— 本进程不碰任何连接串。
@@ -126,6 +132,22 @@ export function canonicalFileKey(project: Project, file: string, draftKeys: stri
 }
 
 export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
+  /**
+   * 轮内同表一次（同一轮 = 一次 prompt → agent_end）：占坑成功才允许出提案。
+   * 占坑放在 op 已成功应用之后 —— 参数写错/表不存在这类失败不烧掉本轮唯一的那次机会。
+   */
+  const claimTable = (file: string, table: string):
+    | { ok: true }
+    | { ok: false; message: string } => {
+    if (!deps.claimTableChange || deps.claimTableChange(file, table)) return { ok: true };
+    return {
+      ok: false,
+      message:
+        `本轮已对表 ${table} 提过一次修改，拒绝再次提案：请把该表的全部改动合并成一次调用` +
+        `（一轮内同一张表只改一次，避免多个提案在同一基底上互相覆盖）。`,
+    };
+  };
+
   const baseText = (file: string, abs: string): string => {
     const draft = deps.getDrafts()[file];
     if (draft !== undefined) return draft;
@@ -180,6 +202,8 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
 
       const { result, proposalFindings } = validateAndCollect(deps, file, text);
       const created = findTableBlock(base, spec.name) === null;
+      const claimed = claimTable(file, spec.name);
+      if (!claimed.ok) return textResult(claimed.message);
       deps.pushProposal({
         id: randomUUID(),
         tool: "govio_upsert_table",
@@ -256,6 +280,8 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
 
       const { result, proposalFindings } = validateAndCollect(deps, file, patched.text);
       const line = patched.text.split("\n").find((l) => l.includes(`${params.key}:`)) ?? "";
+      const claimed = claimTable(file, params.table);
+      if (!claimed.ok) return textResult(claimed.message);
       deps.pushProposal({
         id: randomUUID(),
         tool: "govio_set_metadata",
@@ -303,6 +329,8 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
       if (!removed.ok) return textResult(`Table ${params.table} 不存在于 ${file}，拒绝`);
       const refsRemoved = removed.refsRemoved ?? 0;
       const { result, proposalFindings } = validateAndCollect(deps, file, removed.text);
+      const claimed = claimTable(file, params.table);
+      if (!claimed.ok) return textResult(claimed.message);
       deps.pushProposal({
         id: randomUUID(),
         tool: "govio_remove_table",

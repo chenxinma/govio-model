@@ -38,7 +38,7 @@
     "verify:studio": "node scripts/smoke-studio.ts",
     "verify:docs": "node scripts/verify-docs.ts && node --test \"tests/docs/design-doc.test.ts\"",
     "verify:scorecard": "node scripts/verify-scorecard.ts && node --test \"tests/scorecard/scorecard.test.ts\"",
-    "verify:web": "npm --prefix web run typecheck",
+    "verify:web": "npm --prefix web run typecheck && node --test \"tests/web/*.test.ts\" && node --test \"tests/server/*.test.ts\"",
     "verify:catalog": "node scripts/check-docs.cjs",
     "verify:types": "npm run typecheck",
     "verify:project": "node --test \"tests/project/manifest.test.ts\" \"tests/project/data-root.test.ts\" \"tests/project/data-root-default.test.ts\"",

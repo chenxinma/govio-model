@@ -14,7 +14,6 @@
 import { create } from "zustand";
 import type { Finding, Severity } from "../../src/dsl/types.ts";
 import type { ModelJson } from "../../src/dsl/parse.ts";
-import { applyDslOp } from "../../src/dsl/render.ts";
 import type { CanvasView } from "../../shared/canvas.ts";
 import type {
   DslCatalog,
@@ -29,12 +28,15 @@ import type {
   WSServerMessage,
 } from "../../shared/ws-protocol.ts";
 import { newDbmlFileText, tableTemplate } from "./prompts.ts";
-import { mergeReadyFiles } from "./store-merge.ts";
+import { applyOneProposal, applyProposalBatch, normalizeEol } from "./proposal-apply.ts";
+import type { ApplyChain, BatchApplyItem } from "./proposal-apply.ts";
+import { isSameProject, mergeReadyFiles } from "./store-merge.ts";
 import type { FileBuffer, ManifestBuffer, ProposalOutcome } from "./types.ts";
 
 // 类型定义在 ./types.ts（不依赖 zustand，tests/ 的 node:test 可直接 import）；
 // 这里 re-export 保持组件侧 from "../store.ts" 的既有 import 路径不变。
 export type { FileBuffer, ManifestBuffer, ProposalOutcome } from "./types.ts";
+export type { BatchApplyItem } from "./proposal-apply.ts";
 
 export type ToolStatus = "running" | "success" | "failure";
 
@@ -108,6 +110,11 @@ interface AppState {
   proposals: WSProposal[];
   /** 已处理的提案（Apply/Discard 后按钮消失，显示结果） */
   handledProposals: Record<string, ProposalOutcome>;
+  /**
+   * 每个文件的应用链（我们自己 Apply 出来的文本序列）—— 过期判定用，见 proposal-apply.ts。
+   * 外部改动会让当前文本不再是链尾，链随即失效（只丢判定能力，不丢数据）。
+   */
+  applyChain: Record<string, ApplyChain>;
 
   chat: ChatItem[];
   agentStatus: AgentStatus;
@@ -157,12 +164,18 @@ interface AppState {
   /** 服务端 /clear 后清屏：chat/proposals/状态一并清空 */
   clearChat: () => void;
   /**
-   * Apply 提案：先拿提案自带 `baseText` 与当前 buffer 比对（不一致 = 提案已过期，
-   * 返回提示文案不落地）；然后在当前 buffer 上重放结构化变更 `change`（避免多个提案
-   * 互相覆盖；无 `change` 的旧提案退回写入 newText），切到该文件 tab 并定位首个改动行；
-   * 写盘仍只走 save。返回错误文案（失败不一并吞掉），成功返回 null。
+   * Apply 提案：拿提案自带 `baseText` 与当前 buffer 比对 —— 相同（fresh）或落在
+   * 本会话自己 Apply 出来的文本链上（chain）都可用，其余判过期并返回提示文案不落地；
+   * 然后在当前 buffer 上重放结构化变更 `change`（多个提案不互相覆盖；无 `change` 的
+   * 旧提案退回写入 newText），切到该文件 tab 并定位首个改动行；写盘仍只走 save。
+   * 返回错误文案（失败不一并吞掉），成功返回 null。
    */
   applyProposal: (p: WSProposal) => string | null;
+  /**
+   * 批量应用：按传入顺序（到达序）在同一份运行文本上逐条重放，中途失败/过期只标记自己，
+   * 不阻断其余；全部应用完再一次性提交 files/handledProposals（只触发一次 check）。
+   */
+  applyProposals: (ids: readonly string[]) => BatchApplyItem[];
 
   pushChat: (item: ChatItem) => void;
   /** text_delta 流式追加：最后一条不是 assistant 就新开一条 */
@@ -208,6 +221,7 @@ function resetProjectState() {
     checkOk: false,
     proposals: [] as WSProposal[],
     handledProposals: {} as Record<string, ProposalOutcome>,
+    applyChain: {} as Record<string, ApplyChain>,
     chat: [] as ChatItem[],
     agentStatus: "idle" as AgentStatus,
     agentStatusMessage: undefined as string | undefined,
@@ -246,6 +260,7 @@ export const useStore = create<AppState>()((set, get) => ({
 
   proposals: [],
   handledProposals: {},
+  applyChain: {},
 
   chat: [],
   agentStatus: "idle",
@@ -345,6 +360,9 @@ export const useStore = create<AppState>()((set, get) => ({
       files,
       proposals: merged.proposals,
       handledProposals: merged.handledProposals,
+      // 同一工程重连：应用链跟 proposals 一起保留（否则重连后 pending 提案会被判过期）；
+      // 换工程 = 链里的文本属于旧工程文件，必须丢
+      applyChain: isSameProject(prev, msg) ? prev.applyChain : {},
       activePath: files[msg.entry] ? msg.entry : (Object.keys(files)[0] ?? null),
       findings: msg.manifestFindings,
       pendingProject: null,
@@ -394,33 +412,66 @@ export const useStore = create<AppState>()((set, get) => ({
       chat: [],
       proposals: [],
       handledProposals: {},
+      applyChain: {},
       agentStatus: "idle",
       agentStatusMessage: undefined,
     }),
 
   applyProposal: (p) => {
-    const buf = get().files[p.path];
+    const s = get();
+    const buf = s.files[p.path];
     const prev = buf?.text ?? "";
-    // 过期保护：服务端在提案时把目标文件全文塞进 baseText（旧服务端缺省）。
-    // 这里用 **baseText 文本比对**，不在浏览器端算 baseHash：applyProposal 是同步
-    // store action（直接返回错误文案），crypto.subtle.digest 只有异步版，为比对一行
-    // 文本把整条 Apply 链改成 Promise 不划算；baseText 就是哈希的原文，等值比较与
-    // sha256 比对等价（hash 只是省传输的体积优化）。换行差异（CRLF/LF）在编辑器里
-    // 被 CodeMirror 归一成 LF，故比对前先归一，免得把仅行尾不同判成过期。
-    if (buf !== undefined && p.baseText !== undefined && normalizeEol(p.baseText) !== normalizeEol(prev))
-      return "提案已过期（目标文件在提案后已变化），请让 Agent 重新提案";
-    let next = p.newText;
-    if (p.change) {
-      const r = applyDslOp(prev, p.change);
-      if (!r.ok) return r.error;
-      next = r.text;
-    }
-    get().setDraft(p.path, next);
+    // 过期判定 + 重放（fresh/chain/stale）全在 proposal-apply.ts，这里只接线。
+    // 目标文件不在闭包内（旧服务端 path 对不上）：维持原行为不做过期判定，直接写 buffer。
+    const r =
+      buf === undefined
+        ? applyOneProposal({ ...p, baseText: undefined }, prev, [])
+        : applyOneProposal(p, prev, s.applyChain[p.path] ?? []);
+    if (!r.ok) return r.message;
+    get().setDraft(p.path, r.text);
     // 刷新对应 DBML 文件：切到该 tab 并定位到首个改动行（编辑器随之更新）
-    const line = firstChangedLine(prev, next);
+    const line = firstChangedLine(prev, r.text);
     get().requestLocate({ path: p.path, line, column: 1 });
-    set((s) => ({ handledProposals: { ...s.handledProposals, [p.id]: "applied" } }));
+    set((st) => ({
+      handledProposals: { ...st.handledProposals, [p.id]: "applied" },
+      applyChain: { ...st.applyChain, [p.path]: r.chain },
+    }));
     return null;
+  },
+
+  applyProposals: (ids) => {
+    const s = get();
+    const wanted = new Set(ids);
+    // 按到达序（proposals 数组序）执行，不按点击顺序 —— 重放顺序决定最终文本
+    const batch = s.proposals.filter((p) => wanted.has(p.id) && s.handledProposals[p.id] === undefined);
+    if (batch.length === 0) return [];
+
+    const outcome = applyProposalBatch(
+      batch,
+      Object.fromEntries(Object.entries(s.files).map(([path, buf]) => [path, buf.text])),
+      s.applyChain
+    );
+
+    const handled: Record<string, ProposalOutcome> = { ...s.handledProposals };
+    for (const it of outcome.items) if (it.status === "applied") handled[it.id] = "applied";
+
+    const files = { ...s.files };
+    let firstLocated: { path: string; line: number } | null = null;
+    for (const [path, text] of Object.entries(outcome.texts)) {
+      const prev = files[path];
+      if (prev === undefined) continue;
+      files[path] = { text, savedText: prev.savedText };
+      if (firstLocated === null) firstLocated = { path, line: firstChangedLine(prev.text, text) };
+    }
+
+    set((st) => ({
+      files,
+      handledProposals: handled,
+      applyChain: { ...st.applyChain, ...outcome.chains },
+    }));
+    // 只切一次 tab / 只定位一次（逐条调 applyProposal 会连续跳 N 次编辑器）
+    if (firstLocated !== null) get().requestLocate({ ...firstLocated, column: 1 });
+    return outcome.items;
   },
 
   pushChat: (item) => set((s) => ({ chat: [...s.chat, item] })),
@@ -561,11 +612,6 @@ export const useStore = create<AppState>()((set, get) => ({
       editorFocusSeq: s.editorFocusSeq + 1,
     })),
 }));
-
-/** 行尾归一（CRLF/CR → LF）：过期保护与定位都按「逻辑行」比较，不因行尾判不同 */
-function normalizeEol(text: string): string {
-  return text.replace(/\r\n?/g, "\n");
-}
 
 /** 首个差异行（1-based）；相同则返回末行+1，供 Apply 后定位 */
 function firstChangedLine(before: string, after: string): number {
