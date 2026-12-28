@@ -30,6 +30,8 @@ import type {
 import { newDbmlFileText, tableTemplate } from "./prompts.ts";
 import { applyOneProposal, applyProposalBatch, normalizeEol } from "./proposal-apply.ts";
 import type { ApplyChain, BatchApplyItem } from "./proposal-apply.ts";
+import { endTurn, foldHistory } from "./chat-fold.ts";
+import type { ChatItem, ToolStatus } from "./chat-fold.ts";
 import { isSameProject, mergeReadyFiles } from "./store-merge.ts";
 import type { FileBuffer, ManifestBuffer, ProposalOutcome } from "./types.ts";
 
@@ -37,14 +39,7 @@ import type { FileBuffer, ManifestBuffer, ProposalOutcome } from "./types.ts";
 // 这里 re-export 保持组件侧 from "../store.ts" 的既有 import 路径不变。
 export type { FileBuffer, ManifestBuffer, ProposalOutcome } from "./types.ts";
 export type { BatchApplyItem } from "./proposal-apply.ts";
-
-export type ToolStatus = "running" | "success" | "failure";
-
-export type ChatItem =
-  | { kind: "user"; text: string }
-  | { kind: "assistant"; text: string }
-  | { kind: "tool"; name: string; toolCallId?: string; status?: ToolStatus }
-  | { kind: "proposal"; proposal: WSProposal };
+export type { ChatItem, ProcessTool, ToolStatus } from "./chat-fold.ts";
 
 export type AgentStatus = "idle" | "running" | "error";
 
@@ -119,6 +114,11 @@ interface AppState {
   chat: ChatItem[];
   agentStatus: AgentStatus;
   agentStatusMessage: string | undefined;
+  /**
+   * 本轮（一次 prompt → agent_end）在 chat 数组里的起点下标；null = 不在轮中。
+   * agent_start 记、agent_end（含中止）据此折叠本轮过程项。
+   */
+  turnStart: number | null;
 
   /** 可用模型列表（服务端 get_available_models） */
   modelOptions: WSModelOption[];
@@ -180,9 +180,15 @@ interface AppState {
   pushChat: (item: ChatItem) => void;
   /** text_delta 流式追加：最后一条不是 assistant 就新开一条 */
   appendAssistantDelta: (content: string) => void;
+  /** thinking_delta 流式追加：最后一条不是 thinking 就新开一条 */
+  appendThinkingDelta: (content: string) => void;
   beginAssistant: () => void;
   finishTool: (toolName: string, toolCallId: string | undefined, success: boolean) => void;
   setAgentStatus: (status: AgentStatus, message?: string) => void;
+  /** agent_start：记本轮起点，之后的过程项在 agent_end 时折叠 */
+  beginTurn: () => void;
+  /** agent_end：折叠本轮 thinking/tool；aborted=true 时轮末多一行「已终止」 */
+  endTurn: (aborted: boolean) => void;
   setModelOptions: (options: WSModelOption[]) => void;
   setSelectedModel: (model: { provider: string; modelId: string } | null) => void;
   setConnected: (connected: boolean) => void;
@@ -225,6 +231,7 @@ function resetProjectState() {
     chat: [] as ChatItem[],
     agentStatus: "idle" as AgentStatus,
     agentStatusMessage: undefined as string | undefined,
+    turnStart: null as number | null,
     locate: null as LocateRequest | null,
     reverseResult: null as WSReverseResult | null,
     chatSeed: null as ChatSeed | null,
@@ -265,6 +272,7 @@ export const useStore = create<AppState>()((set, get) => ({
   chat: [],
   agentStatus: "idle",
   agentStatusMessage: undefined,
+  turnStart: null,
 
   modelOptions: [],
   selectedModel: null,
@@ -374,7 +382,8 @@ export const useStore = create<AppState>()((set, get) => ({
       pasteOpen: false,
       reverseOpen: false,
       reverseResult: null,
-      chat: (msg.chatHistory ?? []).map((h): ChatItem => h),
+      chat: foldHistory(msg.chatHistory ?? []),
+      turnStart: null,
       ...(msg.model !== undefined ? { selectedModel: msg.model } : {}),
     });
   },
@@ -415,6 +424,7 @@ export const useStore = create<AppState>()((set, get) => ({
       applyChain: {},
       agentStatus: "idle",
       agentStatusMessage: undefined,
+      turnStart: null,
     }),
 
   applyProposal: (p) => {
@@ -488,6 +498,18 @@ export const useStore = create<AppState>()((set, get) => ({
       return { chat };
     }),
 
+  appendThinkingDelta: (content) =>
+    set((s) => {
+      const chat = [...s.chat];
+      const last = chat[chat.length - 1];
+      if (last && last.kind === "thinking") {
+        chat[chat.length - 1] = { ...last, text: last.text + content };
+      } else {
+        chat.push({ kind: "thinking", text: content });
+      }
+      return { chat };
+    }),
+
   beginAssistant: () =>
     set((s) => {
       const last = s.chat[s.chat.length - 1];
@@ -528,6 +550,22 @@ export const useStore = create<AppState>()((set, get) => ({
 
   setAgentStatus: (status, message) =>
     set({ agentStatus: status, agentStatusMessage: message }),
+
+  beginTurn: () =>
+    set((s) => ({
+      agentStatus: "running",
+      agentStatusMessage: undefined,
+      // 从当前 chat 末尾起算：本轮之后 push 的项都属于这一轮
+      turnStart: s.chat.length,
+    })),
+
+  endTurn: (aborted) =>
+    set((s) => ({
+      agentStatus: "idle",
+      agentStatusMessage: undefined,
+      chat: s.turnStart === null ? s.chat : endTurn(s.chat, s.turnStart, aborted),
+      turnStart: null,
+    })),
 
   setModelOptions: (options) => set({ modelOptions: options }),
   setSelectedModel: (selectedModel) => set({ selectedModel }),

@@ -125,7 +125,9 @@ export interface WSModelOption {
 export type WSChatHistoryItem =
   | { kind: "user"; text: string }
   | { kind: "assistant"; text: string }
-  | { kind: "tool"; name: string; status?: "success" | "failure" };
+  /** 模型思考（thinking 块）：回放后与运行态一样默认折叠，可展开 */
+  | { kind: "thinking"; text: string }
+  | { kind: "tool"; name: string; status?: "success" | "failure"; args?: unknown };
 
 /** 逆向数据源 modal（TopBar「从数据源逆向…」）的提议区结果；不写盘 */
 export interface WSReverseResult {
@@ -183,7 +185,8 @@ export type WSServerMessage =
   | { type: "saved"; path: string }
   | { type: "error"; message: string }
   | { type: "agent_start" }
-  | { type: "agent_end" }
+  /** aborted=true：这一轮是被用户中止的（客户端据此在轮末显示「已终止」，折叠规则不变） */
+  | { type: "agent_end"; aborted?: boolean }
   | { type: "text_delta"; content: string }
   | { type: "thinking_delta"; content: string }
   | { type: "message_start" }

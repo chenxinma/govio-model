@@ -76,10 +76,12 @@ function dispatch(msg: WSServerMessage): void {
       store.setAgentStatus("error", msg.message);
       break;
     case "agent_start":
-      store.setAgentStatus("running");
+      // 记本轮起点：运行中的过程项逐条展示，agent_end 时折叠
+      store.beginTurn();
       break;
     case "agent_end":
-      store.setAgentStatus("idle");
+      // 一轮结束（含中止）：折叠本轮 thinking/tool；中止时轮末多一行「已终止」
+      store.endTurn(msg.aborted === true);
       break;
     case "message_start":
       store.beginAssistant();
@@ -87,12 +89,16 @@ function dispatch(msg: WSServerMessage): void {
     case "text_delta":
       store.appendAssistantDelta(msg.content);
       break;
+    case "thinking_delta":
+      store.appendThinkingDelta(msg.content);
+      break;
     case "tool_start":
       store.pushChat({
         kind: "tool",
         name: msg.toolName,
         ...(msg.toolCallId !== undefined ? { toolCallId: msg.toolCallId } : {}),
         status: "running",
+        ...(msg.args !== undefined ? { args: msg.args } : {}),
       });
       break;
     case "tool_end":
@@ -134,7 +140,7 @@ function dispatch(msg: WSServerMessage): void {
     case "reverse_result":
       store.setReverseResult(msg.result);
       break;
-    // 其余消息类型（thinking_delta / message_end）本期不渲染：容忍未知
+    // 其余消息类型（message_end）本期不渲染：容忍未知
     default:
       break;
   }

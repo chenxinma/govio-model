@@ -435,7 +435,16 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
         case "abort": {
           // 不为了 abort 懒建会话（无工程/未用过 chat 时无会话可中止）
           const s = getSession();
-          if (s) void s.abort().catch(() => undefined);
+          if (!s) break;
+          void s
+            .abort()
+            .catch(() => undefined)
+            .then(() => {
+              // 中止也算一轮结束：广播 agent_end（带 aborted）让客户端走同一条折叠路径，
+              // 否则中途停止会留一屏展开的过程消息。pi 自身若也发 agent_end，重复折叠是幂等的。
+              broadcast({ type: "agent_end", aborted: true });
+              broadcast({ type: "chat_status", status: "idle" });
+            });
           break;
         }
         case "clear": {

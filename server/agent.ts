@@ -57,18 +57,41 @@ interface PiMessageLike {
   role?: string;
   content?: unknown;
   toolName?: string;
+  toolCallId?: string;
   isError?: boolean;
+}
+
+/** assistant content 块：thinking / text / toolCall 三种（pi session jsonl 实际形状） */
+interface PiContentBlock {
+  type?: string;
+  text?: unknown;
+  thinking?: unknown;
+  id?: unknown;
+  name?: unknown;
+  arguments?: unknown;
+}
+
+function blocksOf(content: unknown): PiContentBlock[] {
+  return Array.isArray(content) ? (content.filter((b) => b && typeof b === "object") as PiContentBlock[]) : [];
 }
 
 function textOf(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
-  return content
-    .map((b) => (b && typeof b === "object" && (b as { type?: string }).type === "text"
-      ? String((b as { text?: unknown }).text ?? "")
-      : ""))
+  return blocksOf(content)
+    .filter((b) => b.type === "text")
+    .map((b) => String(b.text ?? ""))
     .filter(Boolean)
     .join("\n");
+}
+
+/** assistant 消息里的 thinking 块合并为一段（多块按出现顺序拼接） */
+function thinkingOf(content: unknown): string {
+  return blocksOf(content)
+    .filter((b) => b.type === "thinking")
+    .map((b) => String(b.thinking ?? "").trim())
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 /** 去掉 ws-handler 注入的项目上下文前缀，回放出用户原文 */
@@ -124,6 +147,22 @@ export function loadProjectHistory(project: Project): WSChatHistoryItem[] {
     return [];
   }
 
+  // 先扫一遍 toolCall 块拿入参（toolResult 只带 toolCallId，不带 args）
+  const argsByCallId = new Map<string, unknown>();
+  for (const line of raw.split("\n")) {
+    if (line.trim() === "") continue;
+    let entry: { type?: string; message?: PiMessageLike };
+    try {
+      entry = JSON.parse(line) as { type?: string; message?: PiMessageLike };
+    } catch {
+      continue;
+    }
+    if (entry.type !== "message" || entry.message?.role !== "assistant") continue;
+    for (const b of blocksOf(entry.message.content)) {
+      if (b.type === "toolCall" && typeof b.id === "string") argsByCallId.set(b.id, b.arguments);
+    }
+  }
+
   const out: WSChatHistoryItem[] = [];
   for (const line of raw.split("\n")) {
     if (line.trim() === "") continue;
@@ -139,10 +178,19 @@ export function loadProjectHistory(project: Project): WSChatHistoryItem[] {
       const text = stripContextPrefix(textOf(m.content)).trim();
       if (text !== "") out.push({ kind: "user", text });
     } else if (m.role === "assistant") {
+      // thinking 先于正文（与运行态顺序一致）；回放后客户端默认折叠，可展开
+      const thinking = thinkingOf(m.content);
+      if (thinking !== "") out.push({ kind: "thinking", text: thinking });
       const text = textOf(m.content).trim();
       if (text !== "") out.push({ kind: "assistant", text });
     } else if (m.role === "toolResult" && typeof m.toolName === "string") {
-      out.push({ kind: "tool", name: m.toolName, ...(m.isError ? { status: "failure" as const } : { status: "success" as const }) });
+      const args = typeof m.toolCallId === "string" ? argsByCallId.get(m.toolCallId) : undefined;
+      out.push({
+        kind: "tool",
+        name: m.toolName,
+        ...(m.isError ? { status: "failure" as const } : { status: "success" as const }),
+        ...(args !== undefined ? { args } : {}),
+      });
     }
   }
   return out;
