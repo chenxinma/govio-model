@@ -271,6 +271,7 @@ govio-model 的 DSL = **DBML v2 + 自定义属性（metadata）**，不是原生
 - **位置**：工程级键（`paradigm`、`lifecycle_state`、`owner`…）写 `model.yaml` 的表级可覆盖；表级键（`layer`、`domain`、`source`…）写表头方括号；字段级键（`definition`、`term_id`、`cde`、`sensitivity`…）写字段方括号；关系级键（`cardinality`、`evidence`、`confidence`）写 `Ref:` 行尾。
 - **Star / Vault 键**（`grain`、`additivity`、`scd`…）一期可写但不跑规则（D27/D29 二期占位）。
 - **DDL 出口**：postgres / mysql / oracle 走 `@dbml/core` 原生导出；duckdb / trino 走 emit-from-model（D25），因此模型里不要依赖 DBML 的方言特化写法。
+- **目标方言**：`model.yaml` 写 `targets: [duckdb, trino]`（可多选，允许 postgres / mysql / oracle / duckdb / trino）。`verify:ddl` 只校验这里声明的库；**不写则五种都校验**。不写时 PH-001/002/007 判据降 `unknown`（不猜目标库，D28）。
 
 推荐写法（取自 `models/sample/crm.dbml`）：
 
