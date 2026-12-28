@@ -183,3 +183,42 @@ describe("upsert / remove / patch：文本合并确定", () => {
     assert.equal(renderRefLine(spec), "Ref: customer.id < orders.customer_id");
   });
 });
+
+describe("复合键 Ref", () => {
+  const spec = {
+    from: { table: "bill_revenue_detail", fields: ["bill_period", "comp_no", "org_code", "dept_no"] },
+    to: { table: "bill_revenue_header", fields: ["bill_period", "src", "comp_no", "org_code", "dept_no"] },
+    relation: ">" as const,
+  };
+
+  it("左右端点都按原文渲染为多列括号", () => {
+    assert.equal(
+      renderRefLine(spec),
+      "Ref: bill_revenue_detail.(bill_period, comp_no, org_code, dept_no) > bill_revenue_header.(bill_period, src, comp_no, org_code, dept_no)"
+    );
+  });
+
+  it("逗号空格不同也视为同一 Ref，不重复追加", () => {
+    const existing = "Ref: bill_revenue_detail.(bill_period,comp_no,org_code,dept_no) > bill_revenue_header.(bill_period,src,comp_no,org_code,dept_no)\n";
+    assert.equal(upsertRefLine(existing, spec).created, false);
+  });
+
+  it("等列复合关系可解析，用户给出的四对五保留 DSL-5007 边界", () => {
+    const tables = [
+      "Table bill_revenue_detail {\n  bill_period varchar\n  comp_no varchar\n  org_code varchar\n  dept_no varchar\n}",
+      "Table bill_revenue_header {\n  bill_period varchar\n  src varchar\n  comp_no varchar\n  org_code varchar\n  dept_no varchar\n}",
+    ].join("\n\n");
+    const unequal = parseSingle("composite.dbml", `${tables}\n${renderRefLine(spec)}\n`);
+    assert.equal(unequal.ok, false);
+    assert.ok(unequal.findings.some((f) => f.code === "DSL-5007"));
+
+    const equalSpec = { ...spec, to: { table: "bill_revenue_header", fields: ["bill_period", "comp_no", "org_code", "dept_no"] } };
+    const equal = parseSingle("composite.dbml", `${tables}\n${renderRefLine(equalSpec)}\n`);
+    assert.equal(equal.ok, true, equal.findings.map((f) => f.message).join("\n"));
+    const ref = equal.json?.schemas?.flatMap((s) => s.refs ?? [])[0];
+    assert.deepEqual(ref?.endpoints?.map((e) => e.fieldNames), [
+      ["bill_period", "comp_no", "org_code", "dept_no"],
+      ["bill_period", "comp_no", "org_code", "dept_no"],
+    ]);
+  });
+});

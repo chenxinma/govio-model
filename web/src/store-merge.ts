@@ -26,6 +26,7 @@
  */
 import type { FileBuffer, ManifestBuffer, ProposalOutcome } from "./types.ts";
 import type { WSProposal, WSServerMessage } from "../../shared/ws-protocol.ts";
+import { sameDbmlPath } from "./path.ts";
 
 /** 合并前的 per-project 状态（`ingestReady` 从 store 里取的片段） */
 export interface ReadyMergePrev {
@@ -37,6 +38,8 @@ export interface ReadyMergePrev {
   manifest: ManifestBuffer | null;
   proposals: WSProposal[];
   handledProposals: Record<string, ProposalOutcome>;
+  /** 已确认删除的文件；旧调用可缺省 */
+  deletedPaths?: string[];
 }
 
 /** 合并结果：`ingestReady` 直接写进 store 的四项 */
@@ -45,6 +48,7 @@ export interface ReadyMerge {
   manifest: ManifestBuffer | null;
   proposals: WSProposal[];
   handledProposals: Record<string, ProposalOutcome>;
+  deletedPaths: string[];
 }
 
 /** ready 消息（`files` 为磁盘真源） */
@@ -63,9 +67,14 @@ export function isSameProject(prev: ReadyMergePrev, msg: ReadyMessage): boolean 
  */
 export function mergeReadyFiles(prev: ReadyMergePrev, msg: ReadyMessage): ReadyMerge {
   const sameProject = isSameProject(prev, msg);
+  const deletedPaths = msg.deletedPaths !== undefined
+    ? [...msg.deletedPaths]
+    : (sameProject ? [...(prev.deletedPaths ?? [])] : []);
+  const isDeleted = (path: string): boolean => deletedPaths.some((deleted) => sameDbmlPath(deleted, path));
 
   const files: Record<string, FileBuffer> = {};
   for (const f of msg.files) {
+    if (sameProject && isDeleted(f.path)) continue;
     const buf = sameProject ? prev.files[f.path] : undefined;
     if (buf !== undefined && buf.text !== buf.savedText) {
       files[f.path] = { text: buf.text, savedText: f.text };
@@ -76,7 +85,7 @@ export function mergeReadyFiles(prev: ReadyMergePrev, msg: ReadyMessage): ReadyM
 
   if (sameProject) {
     for (const path of Object.keys(prev.files)) {
-      if (files[path] !== undefined) continue;
+      if (files[path] !== undefined || isDeleted(path)) continue;
       const buf = prev.files[path];
       if (buf === undefined || buf.text === buf.savedText) continue;
       // 磁盘上没有该 path（新建未保存）：savedText 保持原值，脏标记不变
@@ -96,6 +105,6 @@ export function mergeReadyFiles(prev: ReadyMergePrev, msg: ReadyMessage): ReadyM
   }
 
   return sameProject
-    ? { files, manifest, proposals: prev.proposals, handledProposals: prev.handledProposals }
-    : { files, manifest, proposals: [], handledProposals: {} };
+    ? { files, manifest, proposals: prev.proposals, handledProposals: prev.handledProposals, deletedPaths }
+    : { files, manifest, proposals: [], handledProposals: {}, deletedPaths };
 }

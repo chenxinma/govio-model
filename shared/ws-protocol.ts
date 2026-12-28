@@ -9,8 +9,8 @@
  * draft 模型（三栏画布的核心裁决）：
  *   · 编辑器 buffer = draft；`check` 只带**脏文件**的文本，服务端用 overrides 覆盖磁盘
  *     （collectSources(entry, drafts)）——画布渲染的永远是 buffer，不是主档。
- *   · `save` 是**唯一写盘路径**；Agent 的修改走 `proposal` → 用户 Apply → draft → check，
- *     永远不直接落盘。
+ *   · `save` 是文本编辑的唯一写盘路径；Agent 的修改走 `proposal` → 用户 Apply → draft → check，
+ *     永远不直接落盘。`delete_file` 是用户确认后的显式文件操作例外，不走 text=""。
  *
  * 工程管理（studio 欢迎页/新建/切换）：
  *   · `ready` **只在有当前工程时发送**：带 `--project` 启动时连接即发；无参启动（无当前
@@ -149,6 +149,7 @@ export type WSClientMessage =
   | { type: "hello" }
   | { type: "check"; drafts: Record<string, string> }
   | { type: "save"; path: string; text: string }
+  | { type: "delete_file"; path: string; drafts?: Record<string, string>; projectDir?: string }
   | { type: "prompt"; text: string; clientMsgId?: string }
   | { type: "abort" }
   | { type: "clear" }
@@ -178,11 +179,15 @@ export type WSServerMessage =
       chatHistory?: WSChatHistoryItem[];
       /** 当前选用的模型（用户指定或会话恢复） */
       model?: { provider: string; modelId: string };
+      /** 本会话已确认删除的文件 key；重连合并不得让旧草稿复活 */
+      deletedPaths?: string[];
     }
   | { type: "project_list_result"; projects: ProjectSummary[] }
   | { type: "project_error"; message: string; code: string }
   | { type: "check_result"; result: WSCheckResult }
   | { type: "saved"; path: string }
+  | { type: "file_deleted"; path: string; projectDir?: string; updates: { path: string; text: string }[] }
+  | { type: "file_delete_error"; path: string; projectDir?: string; message: string }
   | { type: "error"; message: string }
   | { type: "agent_start" }
   /** aborted=true：这一轮是被用户中止的（客户端据此在轮末显示「已终止」，折叠规则不变） */

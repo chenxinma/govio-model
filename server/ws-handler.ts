@@ -21,7 +21,7 @@
 import type { IncomingMessage, Server } from "node:http";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { phase1Keys } from "../src/dsl/metadata.ts";
@@ -38,6 +38,7 @@ import { checkProject } from "../src/semantics/engine.ts";
 import { renderDesignDoc } from "../src/docs/design-doc.ts";
 import { evaluateScoreGate, renderScorecardJson } from "../src/scorecard/scorecard.ts";
 import { buildGovioTools } from "./tools.ts";
+import { deleteProjectDbml, removeDeletedUseFromDrafts } from "./file-delete.ts";
 import { runnerFromEnv } from "../src/reverse/cli.ts";
 import type { CliRunner } from "../src/reverse/cli.ts";
 import { reverseSource } from "../src/reverse/pipeline.ts";
@@ -138,6 +139,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
   const sockets = new Set<WebSocket>();
   const state: StudioState = { project, lastDrafts: {}, turnTouchedTables: new Set() };
+  const deletedFiles = new Set<string>();
   let catalogCache: DslCatalog | null = null;
   const getCatalog = (): DslCatalog => (catalogCache ??= buildCatalog());
   const currentModel = (): { provider: string; modelId: string } | undefined =>
@@ -176,6 +178,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
       chatHistory: loadProjectHistory(p),
       ...(manifest !== null ? { manifest } : {}),
       ...(model !== undefined ? { model } : {}),
+      deletedPaths: [...deletedFiles],
     };
   };
 
@@ -199,6 +202,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
     state.project = next;
     state.lastDrafts = {};
     state.turnTouchedTables.clear();
+    deletedFiles.clear();
     resetSession();
     unsubscribeSession?.();
     unsubscribeSession = null;
@@ -410,6 +414,74 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
             }
           }
           send(ws, { type: "saved", path: msg.path });
+          for (const key of [...deletedFiles]) {
+            const keyAbs = resolveInProject(p, key);
+            if (keyAbs && resolve(keyAbs) === resolve(abs)) deletedFiles.delete(key);
+          }
+          break;
+        }
+        case "delete_file": {
+          const p = state.project;
+          const path = typeof msg.path === "string" ? msg.path : "";
+          const fail = (message: string): void => send(ws, {
+            type: "file_delete_error",
+            path,
+            message,
+            ...(p ? { projectDir: dataClientPath(p.dir) } : {}),
+          });
+          if (!p) {
+            fail("当前没有打开的工程");
+            break;
+          }
+          if (!isNonEmptyString(path)) {
+            fail("delete_file 需要非空 path");
+            break;
+          }
+          if (msg.projectDir !== undefined && msg.projectDir !== dataClientPath(p.dir)) {
+            fail("工程已切换，拒绝删除旧请求中的文件");
+            break;
+          }
+          if (msg.drafts !== undefined && !isPlainStringMap(msg.drafts)) {
+            fail("delete_file 的 drafts 必须是字符串映射");
+            break;
+          }
+          const requestedDrafts = msg.drafts ?? state.lastDrafts;
+          const combinedDrafts = { ...state.lastDrafts, ...requestedDrafts };
+          const knownKeys = [
+            ...projectSources(p).map((s) => s.path),
+            ...Object.keys(combinedDrafts),
+          ];
+          const keyForAbs = (abs: string, fallback: string): string => {
+            const hit = knownKeys.find((key) => {
+              const keyAbs = resolveInProject(p, key);
+              return keyAbs !== null && resolve(keyAbs) === resolve(abs);
+            });
+            return hit ?? fallback;
+          };
+          try {
+            const requestedAbs = resolveInProject(p, path);
+            if (!requestedAbs) throw new Error(`删除拒绝：${path} 越出工程目录`);
+            const targetKey = keyForAbs(resolve(requestedAbs), path);
+            const result = deleteProjectDbml(p, path);
+            const updates = result.updates.map((update) => ({
+              path: keyForAbs(update.abs, dataClientPath(update.abs)),
+              text: update.text,
+            }));
+            const resolveDraftAbs = (key: string): string | null => {
+              const abs = resolveInProject(p, key);
+              return abs ? resolve(abs) : null;
+            };
+            state.lastDrafts = removeDeletedUseFromDrafts(combinedDrafts, result.targetAbs, resolveDraftAbs);
+            state.turnTouchedTables = new Set([...state.turnTouchedTables].filter((key) => {
+              const file = key.split("\0")[0] ?? "";
+              const abs = resolveInProject(p, file);
+              return !abs || resolve(abs) !== resolve(result.targetAbs);
+            }));
+            deletedFiles.add(targetKey);
+            broadcast({ type: "file_deleted", path: targetKey, projectDir: dataClientPath(p.dir), updates });
+          } catch (e) {
+            fail(e instanceof Error ? e.message : String(e));
+          }
           break;
         }
         case "prompt": {

@@ -10,6 +10,7 @@ import { useEffect } from "react";
 import type { WSServerMessage } from "../../../shared/ws-protocol.ts";
 import { dirtyPaths, useStore } from "../store.ts";
 import { connect, onMessage, onStatus, send } from "../ws.ts";
+import type { FileBuffer } from "../types.ts";
 
 /** 连接后等待服务端 ready 的宽限窗口（有工程时 ready 在握手后立刻到达） */
 const READY_PROBE_MS = 250;
@@ -49,6 +50,15 @@ function downloadText(fileName: string, text: string, mime: string): void {
   URL.revokeObjectURL(url);
 }
 
+function dirtyDrafts(files: Record<string, FileBuffer>): Record<string, string> {
+  const drafts: Record<string, string> = {};
+  for (const p of dirtyPaths(files)) {
+    const buf = files[p];
+    if (buf) drafts[p] = buf.text;
+  }
+  return drafts;
+}
+
 function dispatch(msg: WSServerMessage): void {
   const store = useStore.getState();
   switch (msg.type) {
@@ -70,6 +80,17 @@ function dispatch(msg: WSServerMessage): void {
     case "saved":
       store.markSaved(msg.path);
       store.markManifestSaved(msg.path);
+      break;
+    case "file_deleted": {
+      if (msg.projectDir !== undefined && store.projectDir !== "" && msg.projectDir !== store.projectDir) break;
+      store.applyFileDeletion(msg.path, msg.updates);
+      // 删除可能让 dirty 集变空，仍必须重算 model/anchors，不能走 debounce 的空集短路。
+      send({ type: "check", drafts: dirtyDrafts(useStore.getState().files) });
+      break;
+    }
+    case "file_delete_error":
+      if (msg.projectDir !== undefined && store.projectDir !== "" && msg.projectDir !== store.projectDir) break;
+      store.setFileError(msg.message);
       break;
     case "error":
       store.pushChat({ kind: "assistant", text: `error: ${msg.message}` });
@@ -182,11 +203,7 @@ export function useWs(): void {
       if (state.files === prev.files) return;
       window.clearTimeout(timer);
       if (state.phase !== "studio") return;
-      const drafts: Record<string, string> = {};
-      for (const p of dirtyPaths(state.files)) {
-        const buf = state.files[p];
-        if (buf) drafts[p] = buf.text;
-      }
+      const drafts = dirtyDrafts(state.files);
       if (Object.keys(drafts).length === 0) return;
       timer = window.setTimeout(() => {
         if (useStore.getState().phase !== "studio") return;

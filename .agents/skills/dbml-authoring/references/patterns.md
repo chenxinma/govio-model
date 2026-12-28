@@ -200,6 +200,7 @@ Table merchant_periods {
 }
 
 // 复合外键：两端都用 (a, b)
+// 当前解析器要求左右列数相同；四列对五列会报 DSL-5007
 Ref: merchant_periods.(merchant_id, country_code) > merchants.(id, country_code) [cardinality: "1:N"]
 
 // 跨 schema：写全 schema.table

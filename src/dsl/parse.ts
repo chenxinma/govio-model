@@ -11,8 +11,8 @@
  *   - `filepath` 形状为 `{ root:'/', segments:['models','crm','source.dbml'] }`。
  */
 import { readFileSync } from "node:fs";
-import * as nodePath from "node:path";
 import { ModelExporter, Parser } from "@dbml/core";
+import { resolveUse, useImportPaths } from "./imports.ts";
 import type { Database } from "@dbml/core";
 import { errorToFindings } from "./diags.ts";
 import type { DslSource, Finding } from "./types.ts";
@@ -152,15 +152,8 @@ export function parseSingle(path: string, text: string): ParsedModel {
   return parseModel([{ path, text }], path);
 }
 
-/** `use * from '<path>'` 的抓取（实测 A6-5：相对路径可用，绕对路径不可用） */
-const USE_RE = /^\s*use\s+\*\s+from\s+['"]([^'"]+)['"]/gm;
-
-/** 把 `use` 里的引用解析为工程相对路径：支持 `./x.dbml` / `./x` / `x.dbml` / `./sub/x.dbml` */
-export function resolveUse(fromFile: string, spec: string): string {
-  const dir = nodePath.posix.dirname(fromFile);
-  const joined = nodePath.posix.normalize(nodePath.posix.join(dir, spec));
-  return joined.endsWith(".dbml") ? joined : `${joined}.dbml`;
-}
+/** `use * from '<path>'` 的解析与改写（纯文本 helper，双端共用） */
+export { resolveUse } from "./imports.ts";
 
 /**
  * 从磁盘递归收集一个 DSL 工程的全部源文件（跟 `use * from` 依赖）。
@@ -192,9 +185,7 @@ export function collectSources(entry: string, overrides?: Readonly<Record<string
       }
     }
     out.set(rel, text);
-    for (const m of text.matchAll(USE_RE)) {
-      const spec = m[1];
-      if (!spec) continue; // noUncheckedIndexedAccess：捕获组可能为 undefined
+    for (const spec of useImportPaths(text)) {
       const dep = resolveUse(rel, spec);
       if (!out.has(dep)) queue.push(dep);
     }

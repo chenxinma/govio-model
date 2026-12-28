@@ -147,3 +147,25 @@ test("批量应用：续用已有链（分两次点「应用全部」也能接�
   assert.deepEqual(second.items.map((i) => i.status), ["applied"]);
   assert.match(second.texts[path]!, /Table product \{/);
 });
+
+test("复合 Ref 的 upsert_refs 提案在目标文件重放，不退回 main.dbml", () => {
+  const path = "models/sample/detail.dbml";
+  const current = "Table detail {\n  a bigint\n  b bigint\n}\n";
+  const p: WSProposal = {
+    ...proposal("composite", current, "detail", "unused"),
+    path,
+    change: {
+      kind: "upsert_refs",
+      uses: ["./header.dbml"],
+      refs: [{
+        from: { table: "detail", fields: ["a", "b"] },
+        to: { table: "header", fields: ["a", "c"] },
+        relation: ">",
+      }],
+    },
+  };
+  const result = applyOneProposal(p, current, []);
+  assert.ok(result.ok);
+  assert.match(result.text, /use \* from '\.\/header\.dbml'/);
+  assert.match(result.text, /Ref: detail\.\(a, b\) > header\.\(a, c\)/);
+});

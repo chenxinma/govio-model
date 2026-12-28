@@ -28,6 +28,7 @@ import type {
   WSServerMessage,
 } from "../../shared/ws-protocol.ts";
 import { newDbmlFileText, tableTemplate } from "./prompts.ts";
+import { removeUseToFile, sameDbmlPath } from "./path.ts";
 import { applyOneProposal, applyProposalBatch, normalizeEol } from "./proposal-apply.ts";
 import type { ApplyChain, BatchApplyItem } from "./proposal-apply.ts";
 import { endTurn, foldHistory } from "./chat-fold.ts";
@@ -79,6 +80,10 @@ interface AppState {
   entry: string;
   files: Record<string, FileBuffer>;
   activePath: string | null;
+  /** 文件删除等操作的错误，独立展示在 DSL 区，不写入 chat */
+  fileError: string | null;
+  /** 已确认删除的文件 key；同工程重连不得复活旧草稿 */
+  deletedPaths: string[];
 
   /** 工程列表（欢迎页 / TopBar 下拉） */
   projectList: ProjectSummary[];
@@ -153,6 +158,9 @@ interface AppState {
   markSaved: (path: string) => void;
   /** 新建 *.dbml 到 buffer（未写盘 → 脏；保存走 save） */
   createFile: (path: string, text?: string) => void;
+  /** 服务端已确认磁盘删除：清理 buffer/import/应用链 */
+  applyFileDeletion: (path: string, updates: { path: string; text: string }[]) => void;
+  setFileError: (message: string | null) => void;
   /** 向当前 entry buffer 末尾插入最小 Table 模板；返回插入的表名 */
   insertTableTemplate: () => string | null;
 
@@ -240,6 +248,8 @@ function resetProjectState() {
     cursor: null as { path: string; line: number } | null,
     canvasView: "logical" as CanvasView,
     collapsedGroups: {} as Record<string, true>,
+    fileError: null as string | null,
+    deletedPaths: [] as string[],
   };
 }
 
@@ -250,6 +260,8 @@ export const useStore = create<AppState>()((set, get) => ({
   entry: "",
   files: {},
   activePath: null,
+  fileError: null,
+  deletedPaths: [],
 
   projectList: [],
   projectListLoaded: false,
@@ -320,8 +332,52 @@ export const useStore = create<AppState>()((set, get) => ({
       return {
         files: { ...s.files, [path]: { text: text ?? newDbmlFileText(path), savedText: "" } },
         activePath: path,
+        deletedPaths: s.deletedPaths.filter((p) => !sameDbmlPath(p, path)),
+        fileError: null,
       };
     }),
+
+  applyFileDeletion: (path, updates) =>
+    set((s) => {
+      const files = { ...s.files };
+      const removedKeys = Object.keys(files).filter((key) => sameDbmlPath(key, path));
+      for (const key of removedKeys) delete files[key];
+      const chains = { ...s.applyChain };
+      for (const key of Object.keys(chains)) if (sameDbmlPath(key, path)) delete chains[key];
+      for (const update of updates) {
+        const key = Object.keys(files).find((candidate) => sameDbmlPath(candidate, update.path));
+        if (key === undefined) continue;
+        const buf = files[key]!;
+        const clean = buf.text === buf.savedText;
+        files[key] = {
+          text: clean ? update.text : removeUseToFile(buf.text, key, path),
+          savedText: update.text,
+        };
+        delete chains[key];
+      }
+      const activeRemoved = s.activePath !== null && sameDbmlPath(s.activePath, path);
+      const activePath = activeRemoved
+        ? (s.files[s.entry] !== undefined && !sameDbmlPath(s.entry, path) ? s.entry : (Object.keys(files).sort()[0] ?? null))
+        : s.activePath;
+      const handledProposals = { ...s.handledProposals };
+      for (const proposal of s.proposals) {
+        if (sameDbmlPath(proposal.path, path) && handledProposals[proposal.id] === undefined) {
+          handledProposals[proposal.id] = "discarded";
+        }
+      }
+      return {
+        files,
+        activePath,
+        applyChain: chains,
+        handledProposals,
+        deletedPaths: [...s.deletedPaths.filter((p) => !sameDbmlPath(p, path)), path],
+        locate: s.locate && sameDbmlPath(s.locate.path, path) ? null : s.locate,
+        cursor: s.cursor && sameDbmlPath(s.cursor.path, path) ? null : s.cursor,
+        fileError: null,
+      };
+    }),
+
+  setFileError: (fileError) => set({ fileError }),
 
   insertTableTemplate: () => {
     const s = get();
@@ -357,11 +413,16 @@ export const useStore = create<AppState>()((set, get) => ({
         handledProposals: prev.handledProposals,
         manifest: prev.manifest,
         projectDir: prev.projectDir,
+        deletedPaths: prev.deletedPaths,
       },
       msg
     );
     const files = merged.files;
     const manifest: ManifestBuffer | null = merged.manifest;
+    const sameProject = isSameProject(prev, msg);
+    const activePath = sameProject && prev.activePath !== null && files[prev.activePath] !== undefined
+      ? prev.activePath
+      : (files[msg.entry] ? msg.entry : (Object.keys(files)[0] ?? null));
     set({
       ...resetProjectState(),
       phase: "studio",
@@ -373,8 +434,9 @@ export const useStore = create<AppState>()((set, get) => ({
       handledProposals: merged.handledProposals,
       // 同一工程重连：应用链跟 proposals 一起保留（否则重连后 pending 提案会被判过期）；
       // 换工程 = 链里的文本属于旧工程文件，必须丢
-      applyChain: isSameProject(prev, msg) ? prev.applyChain : {},
-      activePath: files[msg.entry] ? msg.entry : (Object.keys(files)[0] ?? null),
+      applyChain: sameProject ? prev.applyChain : {},
+      activePath,
+      deletedPaths: merged.deletedPaths,
       findings: msg.manifestFindings,
       pendingProject: null,
       projectError: null,
@@ -433,13 +495,10 @@ export const useStore = create<AppState>()((set, get) => ({
   applyProposal: (p) => {
     const s = get();
     const buf = s.files[p.path];
-    const prev = buf?.text ?? "";
+    if (buf === undefined) return `目标文件不在当前工程闭包内或已删除：${p.path}`;
+    const prev = buf.text;
     // 过期判定 + 重放（fresh/chain/stale）全在 proposal-apply.ts，这里只接线。
-    // 目标文件不在闭包内（旧服务端 path 对不上）：维持原行为不做过期判定，直接写 buffer。
-    const r =
-      buf === undefined
-        ? applyOneProposal({ ...p, baseText: undefined }, prev, [])
-        : applyOneProposal(p, prev, s.applyChain[p.path] ?? []);
+    const r = applyOneProposal(p, prev, s.applyChain[p.path] ?? []);
     if (!r.ok) return r.message;
     get().setDraft(p.path, r.text);
     // 刷新对应 DBML 文件：切到该 tab 并定位到首个改动行（编辑器随之更新）

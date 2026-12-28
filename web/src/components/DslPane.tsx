@@ -8,9 +8,10 @@ import CodeMirror, { type ReactCodeMirrorRef } from "@uiw/react-codemirror";
 import { linter, setDiagnostics } from "@codemirror/lint";
 import { EditorView, keymap } from "@codemirror/view";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { basename } from "../path.ts";
+import { basename, isProtectedDbmlFile } from "../path.ts";
 import { SEVERITY_LETTER } from "../severity.ts";
 import { useStore } from "../store.ts";
+import { send } from "../ws.ts";
 import { dbmlLanguage } from "../dsl-lang/dbml.ts";
 import { dbmlAutocompletion, dbmlHover } from "../dsl-lang/completions.ts";
 import { findingsToDiagnostics } from "../dsl-lang/lint.ts";
@@ -41,6 +42,10 @@ export function DslPane() {
   const requestLocate = useStore((s) => s.requestLocate);
   const setSettingsOpen = useStore((s) => s.setSettingsOpen);
   const setFindingsFilter = useStore((s) => s.setFindingsFilter);
+  const connected = useStore((s) => s.connected);
+  const projectDir = useStore((s) => s.projectDir);
+  const fileError = useStore((s) => s.fileError);
+  const setFileError = useStore((s) => s.setFileError);
 
   const [findingsOpen, setFindingsOpen] = useState(true);
   const [newFileOpen, setNewFileOpen] = useState(false);
@@ -141,6 +146,7 @@ export function DslPane() {
     : findings;
 
   const baseDir = dirOf(activePath ?? (entry !== "" ? entry : ""));
+  const deleteProtected = activePath !== null && isProtectedDbmlFile(activePath, entry);
 
   function formatView(view: EditorView): void {
     const path = useStore.getState().activePath;
@@ -183,6 +189,27 @@ export function DslPane() {
     setNewFileOpen(false);
     setNewFileName("");
     setNewFileError("");
+  };
+
+  const deleteActiveFile = (): void => {
+    if (activePath === null || deleteProtected) return;
+    if (!connected) {
+      setFileError("未连接服务，无法删除文件");
+      return;
+    }
+    const current = files[activePath];
+    const dirty = current !== undefined && current.text !== current.savedText;
+    const ok = window.confirm(
+      `确定删除 ${basename(activePath)}？此操作会立即删除磁盘文件，并移除其他文件对它的 use 引用。` +
+        (dirty ? "当前文件的未保存编辑也会一并丢弃。" : "")
+    );
+    if (!ok) return;
+    const drafts: Record<string, string> = {};
+    for (const [path, buf] of Object.entries(files)) {
+      if (buf.text !== buf.savedText) drafts[path] = buf.text;
+    }
+    setFileError(null);
+    send({ type: "delete_file", path: activePath, drafts, projectDir });
   };
 
   const isManifestFinding = (path: string): boolean =>
@@ -290,11 +317,22 @@ export function DslPane() {
             </svg>
           </button>
         )}
+        {activePath !== null && (
+          <button
+            type="button"
+            className="button-small"
+            disabled={deleteProtected || !connected}
+            title={deleteProtected ? "main.dbml 与工程入口不可删除" : "删除当前 DBML 文件（立即删除磁盘）"}
+            onClick={deleteActiveFile}
+          >
+            删除文件
+          </button>
+        )}
       </div>
 
-      {newFileError !== "" && (
+      {(newFileError !== "" || fileError !== null) && (
         <div className="dsl-new-file-error t-caption" role="alert">
-          {newFileError}
+          {newFileError !== "" ? newFileError : fileError}
         </div>
       )}
 

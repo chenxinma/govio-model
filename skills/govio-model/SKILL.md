@@ -33,6 +33,8 @@ description: 写 govio-model 的 DBML + 治理 metadata、按校验-修正循环
   Ref: customer.id < orders.customer_id [cardinality: "1:N", evidence: "graph:RELATES_TO", confidence: 0.91]
   ```
 
+- 复合关系在 `govio_upsert_table.refs[]` 的端点上用 `fields` 数组，左右都按序填写；单列仍可用 `field`。当前 DBML 解析器要求左右列数相同，四列对五列会报 `DSL-5007`，能渲染出原文不等于解析通过。
+
   命名 ref 块（`Ref fk_x { … }`）里**不能**写自定义属性（实测 code 3063），只能在行内写。
 - 逆向产物里会出现 `Metadata Table "<schema>"."<table>" { source: '…' }` 块 —— 那是
   `export(db,'dbml')` 的规范化位置，照原样保留即可。

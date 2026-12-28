@@ -123,6 +123,7 @@ Ref: customer.id < orders.customer_id [cardinality: "1:N", evidence: "human"]
 - **基数一律写进 `cardinality`**（`"1:1"` / `"1:N"` / `"M:N"` / `"unknown"`）。逆向产物是 `unknown`（D8），**不要自行升级**；确认后改值并补 `evidence`。
 - **可选性**：`optional: true` 或算子加 `?`（`>?`），二选一，同一仓内保持一致（本仓用 `optional`）。
 - **复合外键**：`Ref: merchant_periods.(merchant_id, country_code) > merchants.(id, country_code)`。
+- **govio 工具入参**：`govio_upsert_table.refs[]` 的左右端点用 `fields` 数组；单列关系仍可用 `field`。当前 `@dbml/core 13.1.1` 要求左右列数相同，四列对五列虽可按原文渲染，但解析会报 `DSL-5007 Unequal fields in ref endpoints`，不得视为校验通过。
 - **跨文件**：引用方文件必须自己 `use * from './被引用域.dbml'`（`use` 不传递，见 §4）。关系多且跨域时，集中到一个 `refs.dbml`（同时 import 两端），由入口文件 import 它。
 - **命名**：一个文件里同一对表有多条关系才命名（`Ref: orders_customer_fk { ... }`）用于消歧；**metadata 写在独立 `Ref:` 行的行尾**，不要依赖命名块承载（历史实测 3063，版本间不一致）。
 - `delete:` / `update:` 只在确有引用动作要求时写（会进 DDL）；不写＝默认行为。
