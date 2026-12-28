@@ -74,6 +74,8 @@ function dispatch(msg: WSServerMessage): void {
     case "error":
       store.pushChat({ kind: "assistant", text: `error: ${msg.message}` });
       store.setAgentStatus("error", msg.message);
+      // 若逆向弹窗正打开，把服务端错误写进弹窗并解除「逆向中…」卡死态
+      if (store.reverseOpen) store.setReverseError(msg.message);
       break;
     case "agent_start":
       // 记本轮起点：运行中的过程项逐条展示，agent_end 时折叠

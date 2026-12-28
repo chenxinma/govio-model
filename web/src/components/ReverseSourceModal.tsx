@@ -9,12 +9,14 @@ import { useEffect, useState } from "react";
 import { useStore } from "../store.ts";
 import { send } from "../ws.ts";
 
-const DIALECTS = ["postgres", "mysql", "oracle", "snowflake"] as const;
+const DIALECTS = ["postgres", "mysql", "oracle", "snowflake", "duckdb"] as const;
 
 export function ReverseSourceModal() {
   const connected = useStore((s) => s.connected);
   const result = useStore((s) => s.reverseResult);
+  const storeError = useStore((s) => s.reverseError);
   const setReverseResult = useStore((s) => s.setReverseResult);
+  const setReverseError = useStore((s) => s.setReverseError);
   const setReverseOpen = useStore((s) => s.setReverseOpen);
 
   const [datasource, setDatasource] = useState("");
@@ -25,16 +27,23 @@ export function ReverseSourceModal() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (result !== null) setPending(false);
-  }, [result]);
+    if (result !== null || storeError !== null) setPending(false);
+  }, [result, storeError]);
 
+  const displayError = error !== "" ? error : (storeError ?? "");
   const close = (): void => setReverseOpen(false);
+
+  const onDialectChange = (next: (typeof DIALECTS)[number]): void => {
+    setDialect(next);
+    if (next === "duckdb" && schema === "public") setSchema("main");
+    else if (next !== "duckdb" && schema === "main") setSchema("public");
+  };
 
   const submit = (): void => {
     const datasourceTrimmed = datasource.trim();
     if (!connected || pending) return;
     if (datasourceTrimmed === "") {
-      setError("数据源名不能为空（govio-cli 已登记的数据源，如 shop）。");
+      setError("数据源名不能为空（govio-cli 已登记的数据源，如 shop / chocolate）。");
       return;
     }
     const tables = tablesText
@@ -42,6 +51,7 @@ export function ReverseSourceModal() {
       .map((t) => t.trim())
       .filter((t) => t !== "");
     setError("");
+    setReverseError(null);
     setPending(true);
     setReverseResult(null);
     send({
@@ -94,8 +104,9 @@ export function ReverseSourceModal() {
               onChange={(e) => {
                 setDatasource(e.target.value);
                 setError("");
+                setReverseError(null);
               }}
-              placeholder="shop"
+              placeholder={dialect === "duckdb" ? "chocolate" : "shop"}
               spellCheck={false}
             />
           </label>
@@ -108,14 +119,14 @@ export function ReverseSourceModal() {
                 aria-label="schema"
                 value={schema}
                 onChange={(e) => setSchema(e.target.value)}
-                placeholder="public"
+                placeholder={dialect === "duckdb" ? "main" : "public"}
                 spellCheck={false}
               />
               <select
                 className="modal-input"
                 aria-label="方言"
                 value={dialect}
-                onChange={(e) => setDialect(e.target.value as (typeof DIALECTS)[number])}
+                onChange={(e) => onDialectChange(e.target.value as (typeof DIALECTS)[number])}
               >
                 {DIALECTS.map((d) => (
                   <option key={d} value={d}>
@@ -134,7 +145,7 @@ export function ReverseSourceModal() {
               spellCheck={false}
             />
           </div>
-          {error !== "" && <div className="project-error-banner modal-error t-caption">{error}</div>}
+          {displayError !== "" && <div className="project-error-banner modal-error t-caption">{displayError}</div>}
 
           {pending && <div className="t-caption t-subtle">正在经 govio-cli 逆向（只读）…</div>}
 

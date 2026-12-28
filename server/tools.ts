@@ -369,8 +369,20 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
     ],
     parameters: Type.Object({
       datasource: Type.String({ description: "govio-cli 已登记的数据源名（observe info --datasource 可看）" }),
-      schema: Type.Optional(Type.String({ description: "源库 schema，缺省 public" })),
-      tables: Type.Array(Type.String(), { description: "要逆向的表名（空数组 = 该 schema 全部表）" }),
+      schema: Type.Optional(Type.String({ description: "源库 schema（可选；DuckDB 默认 main，其余默认 public）" })),
+      tables: Type.Optional(Type.Array(Type.String(), { description: "要逆向的表名（省略或空数组 = 该 schema 全部表）" })),
+      dialect: Type.Optional(
+        Type.Union(
+          ["postgres", "mysql", "oracle", "snowflake", "duckdb"].map((d) => Type.Literal(d)) as [
+            ReturnType<typeof Type.Literal<"postgres">>,
+            ReturnType<typeof Type.Literal<"mysql">>,
+            ReturnType<typeof Type.Literal<"oracle">>,
+            ReturnType<typeof Type.Literal<"snowflake">>,
+            ReturnType<typeof Type.Literal<"duckdb">>,
+          ],
+          { description: "源库方言（postgres / mysql / oracle / snowflake / duckdb）" }
+        )
+      ),
     }),
     execute: async (_toolCallId, params) => {
       const project = deps.getProject();
@@ -382,7 +394,8 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
         runner,
         datasource,
         ...(params.schema !== undefined ? { schema: params.schema } : {}),
-        tables: params.tables,
+        tables: params.tables ?? [],
+        ...(params.dialect !== undefined ? { dialect: params.dialect } : {}),
         proposalPath: `${relDir}reverse-${datasource}.dbml`,
       });
 

@@ -141,6 +141,7 @@ interface AppState {
   /** 逆向数据源 modal 开关与最近一次结果（提议区，不写盘） */
   reverseOpen: boolean;
   reverseResult: WSReverseResult | null;
+  reverseError: string | null;
   /** 填入 chat 输入框 + 聚焦（CTA / 示例 prompt 共用；seq 自增保证重复点击也生效） */
   chatSeed: ChatSeed | null;
   /** 聚焦 DSL 编辑器（seq 自增） */
@@ -207,6 +208,7 @@ interface AppState {
   setPasteOpen: (open: boolean) => void;
   setReverseOpen: (open: boolean) => void;
   setReverseResult: (result: WSReverseResult | null) => void;
+  setReverseError: (err: string | null) => void;
   toggleFindingsFilter: (sev: Severity) => void;
   setFindingsFilter: (sev: Severity | null) => void;
   setManifestDraft: (text: string) => void;
@@ -288,6 +290,7 @@ export const useStore = create<AppState>()((set, get) => ({
   pasteOpen: false,
   reverseOpen: false,
   reverseResult: null,
+  reverseError: null,
   chatSeed: null,
   editorFocusSeq: 0,
 
@@ -614,8 +617,9 @@ export const useStore = create<AppState>()((set, get) => ({
   setNewProjectOpen: (open) => set({ newProjectOpen: open, projectError: null }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setPasteOpen: (open) => set({ pasteOpen: open }),
-  setReverseOpen: (open) => set({ reverseOpen: open, ...(open ? {} : { reverseResult: null }) }),
-  setReverseResult: (result) => set({ reverseResult: result }),
+  setReverseOpen: (open) => set({ reverseOpen: open, reverseError: null, ...(open ? {} : { reverseResult: null }) }),
+  setReverseResult: (result) => set({ reverseResult: result, ...(result !== null ? { reverseError: null } : {}) }),
+  setReverseError: (err) => set({ reverseError: err }),
 
   setCursor: (cursor) => set({ cursor }),
   setCanvasView: (view) => set({ canvasView: view }),

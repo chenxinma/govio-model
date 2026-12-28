@@ -25,8 +25,8 @@ import { compareFindings } from "../dsl/types.ts";
 import { asString, isRecord, lowerRow, parseCliJson } from "./cli.ts";
 import type { CliRun, CliRunner } from "./cli.ts";
 
-/** 逆向支持的方言（@dbml/core importer 实测支持这四种） */
-export type ReverseDialect = "postgres" | "mysql" | "oracle" | "snowflake";
+/** 逆向支持的方言（@dbml/core importer 实测支持 postgres/mysql/oracle/snowflake；duckdb 经 information_schema + postgres 兼容导入） */
+export type ReverseDialect = "postgres" | "mysql" | "oracle" | "snowflake" | "duckdb";
 
 export interface ReverseOptions {
   runner: CliRunner;
@@ -209,6 +209,8 @@ function cliFinding(code: string, path: string, run: CliRun, what: string): Find
 export function typeOf(row: Record<string, string | null>): string {
   const raw = asString(row["data_type"]) ?? "";
   if (raw === "") return "text";
+  // DuckDB 等引擎会在 data_type 里自带参数（如 DECIMAL(18,2) / VARCHAR(32)），此时不能再拼一遍
+  if (raw.includes("(")) return raw;
   const lower = raw.toLowerCase();
   const len = row["character_maximum_length"];
   const prec = row["numeric_precision"];
@@ -216,6 +218,58 @@ export function typeOf(row: Record<string, string | null>): string {
   if (/^(decimal|numeric)/.test(lower) && prec !== null && prec !== undefined) return `${raw}(${prec},${scale ?? "0"})`;
   if (len !== null && len !== undefined && len !== "") return `${raw}(${len})`;
   return raw;
+}
+
+/** 兼容导入的列类型：拆出内联 ENUM(...) 的 CREATE TYPE；将 STRUCT(...)/MAP(...) 等复杂类型降为 json */
+function normalizeColumnTypesForImport(
+  tables: readonly ReverseTable[],
+  rawRewrites: TypeRewrite[],
+  path: string
+): { enumStmts: string[]; tables: ReverseTable[] } {
+  const enumStmts: string[] = [];
+  const seenEnums = new Set<string>();
+  const out = tables.map((t) => ({
+    ...t,
+    columns: t.columns.map((c) => {
+      const trimmed = c.type.trim();
+      const enumMatch = /^enum\s*\((.+)\)$/i.exec(trimmed);
+      if (enumMatch) {
+        const enumName = `enum_${t.name}_${c.name}`.replace(/[^a-zA-Z0-9_]+/g, "_").toLowerCase();
+        if (!seenEnums.has(enumName)) {
+          seenEnums.add(enumName);
+          enumStmts.push(`CREATE TYPE ${ident(enumName)} AS ENUM (${enumMatch[1]!.trim()});`);
+        }
+        rawRewrites.push({ path, table: t.name, field: c.name, before: c.rawType, after: enumName });
+        return { ...c, type: enumName };
+      }
+      if (/^(struct|map|union)\s*\(/i.test(trimmed)) {
+        rawRewrites.push({ path, table: t.name, field: c.name, before: c.rawType, after: "json" });
+        return { ...c, type: "json" };
+      }
+      return c;
+    }),
+  }));
+  return { enumStmts, tables: out };
+}
+
+/** 格式化 @dbml/core 抛出的 CompilerError（带 diags）或普通 Error，避免打印成 [object Object] */
+function formatImportError(e: unknown): string {
+  if (e && typeof e === "object") {
+    const obj = e as { message?: unknown; diags?: { text?: unknown; message?: unknown; location?: { start?: { line?: number; column?: number } } }[] };
+    if (Array.isArray(obj.diags) && obj.diags.length > 0) {
+      return obj.diags
+        .slice(0, 3)
+        .map((d) => {
+          const msg = String(d.text ?? d.message ?? "");
+          const line = d.location?.start?.line;
+          return line !== undefined ? `L${line}: ${msg}` : msg;
+        })
+        .filter(Boolean)
+        .join("；");
+    }
+    if (typeof obj.message === "string" && obj.message !== "") return obj.message;
+  }
+  return String(e);
 }
 
 /** 类型归一（R1）：模型层要求小写类型名，否则 DBML 导出会把 `VARCHAR(32)` 当标识符加引号 */
@@ -403,7 +457,7 @@ function emptyResult(opts: ReverseOptions, findings: Finding[]): ReverseResult {
  * 任何一步失败都返回 findings + `ok:false`，不抛（D28）。
  */
 export function reverseSource(opts: ReverseOptions): ReverseResult {
-  const schema = opts.schema ?? "public";
+  const schema = opts.schema?.trim() || (opts.dialect === "duckdb" ? "main" : "public");
   const tables = [...(opts.tables ?? [])].sort();
   const path = opts.proposalPath ?? `reverse/${opts.datasource}.dbml`;
   const findings: Finding[] = [];
@@ -429,9 +483,17 @@ export function reverseSource(opts: ReverseOptions): ReverseResult {
   const colRows = loadRows(opts.runner, opts, DF.columns, columnsSql(schema, tables));
   if (colRows.finding) findings.push(colRows.finding);
   if (colRows.rows.length === 0 && !colRows.finding) {
+    // 顺手探查可用 schema（只读、容错不抛），避免 DuckDB 等库默认 main / 自定义 schema 时报错无指引
+    const schemaProbe = loadRows(opts.runner, opts, "gvm_rev_schemas", "SELECT schema_name FROM information_schema.schemata ORDER BY schema_name");
+    const availableSchemas = [...new Set(
+      schemaProbe.rows
+        .map((r) => asString(r["schema_name"]))
+        .filter((s): s is string => s !== undefined && s !== "" && s !== "information_schema" && s !== "pg_catalog")
+    )].sort();
+    const hint = availableSchemas.length > 0 ? `（可用 schema：${availableSchemas.join(", ")}）` : "";
     findings.push({
       code: "CFG-073", severity: "warn", path, line: 1, column: 1, source: "rule",
-      message: `information_schema.columns 在 ${opts.datasource}.${schema} 下没返回任何列（tables=${tables.length === 0 ? "全部" : tables.join(",")}）—— 逆向不产出任何表，不猜结构`,
+      message: `information_schema.columns 在 ${opts.datasource}.${schema} 下没返回任何列（tables=${tables.length === 0 ? "全部" : tables.join(",")}）—— 逆向不产出任何表，不猜结构${hint}`,
     });
   }
   const pkRows = loadRows(opts.runner, opts, DF.pk, primaryKeySql(schema, tables));
@@ -444,15 +506,18 @@ export function reverseSource(opts: ReverseOptions): ReverseResult {
   const foreignKeys = parseForeignKeys(fkRows.rows);
   if (parsedTables.length === 0) return emptyResult({ ...opts, schema }, findings);
 
-  // 3) 拼 CREATE TABLE → import（@dbml/core 唯一合法逆向入口）
-  const sql = createTableSql(parsedTables, foreignKeys);
+  // 3) 拼 CREATE TABLE → import（@dbml/core 唯一合法逆向入口；duckdb 借道 postgres 语法，实测传 "duckdb" 返回空串）
+  const rawRewritesPre: TypeRewrite[] = [];
+  const { enumStmts, tables: importTables } = normalizeColumnTypesForImport(parsedTables, rawRewritesPre, path);
+  const sql = [...enumStmts, createTableSql(importTables, foreignKeys)].filter(Boolean).join("\n\n");
+  const importDialect = opts.dialect === "duckdb" ? "postgres" : (opts.dialect ?? "postgres");
   let imported: string;
   try {
-    imported = importer.import(sql, opts.dialect ?? "postgres");
+    imported = importer.import(sql, importDialect);
   } catch (e) {
     findings.push({
       code: "CFG-074", severity: "error", path, line: 1, column: 1, source: "rule",
-      message: `拼出的 CREATE TABLE 无法被 @dbml/core 导入：${e instanceof Error ? e.message : String(e)}`,
+      message: `拼出的 CREATE TABLE 无法被 @dbml/core 导入：${formatImportError(e)}`,
     });
     return emptyResult({ ...opts, schema }, findings);
   }
@@ -481,6 +546,7 @@ export function reverseSource(opts: ReverseOptions): ReverseResult {
   }
   const { rewrites: modelRewrites } = normalizeTypes(first.database, first.json);
   const rawRewrites: TypeRewrite[] = [
+    ...rawRewritesPre,
     ...parsedTables.flatMap((t) =>
       t.columns
         .filter((c) => c.rawType !== c.type)

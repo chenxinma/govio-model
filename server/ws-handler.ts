@@ -518,7 +518,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
             send(ws, { type: "error", message: "reverse_source 需要 datasource" });
             break;
           }
-          const dialectValues: readonly ReverseDialect[] = ["postgres", "mysql", "oracle", "snowflake"];
+          const dialectValues: readonly ReverseDialect[] = ["postgres", "mysql", "oracle", "snowflake", "duckdb"];
           const dialect = dialectValues.find((d) => d === msg.dialect);
           const schema = typeof msg.schema === "string" && msg.schema.trim() !== "" ? msg.schema.trim() : undefined;
           const tables = Array.isArray(msg.tables)
@@ -565,9 +565,29 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
               },
             });
           } catch (e) {
+            const relDir = projectDirPrefix(p.dir);
+            const errMsg = `逆向失败：${e instanceof Error ? e.message : String(e)}`;
             send(ws, {
-              type: "error",
-              message: `逆向失败：${e instanceof Error ? e.message : String(e)}`,
+              type: "reverse_result",
+              result: {
+                ok: false,
+                datasource,
+                schema: schema ?? (dialect === "duckdb" ? "main" : "public"),
+                path: `${relDir}reverse-${datasource}.dbml`,
+                tables: [],
+                evidence: [],
+                proposals: [],
+                rewrites: [],
+                findings: [{
+                  code: "CFG-070",
+                  severity: "error",
+                  path: `${relDir}reverse-${datasource}.dbml`,
+                  line: 1,
+                  column: 1,
+                  source: "rule",
+                  message: errMsg,
+                }],
+              },
             });
           }
           break;

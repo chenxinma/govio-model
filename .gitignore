@@ -31,6 +31,7 @@ pilot-log.jsonl
 .govio-model/
 models/demo01/
 web/.govio/
+.govio/
 
 # 编辑器与系统
 .vscode/
