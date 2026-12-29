@@ -8,6 +8,14 @@ description: 写 govio-model 的 DBML + 治理 metadata、按校验-修正循环
 本仓的真源是 **DBML v2 文本 + `model.yaml`**（Git 可 diff，D3）。你写的每一处都必须能过
 `check` 链（parse → 类型归一 → metadata schema → 规则引擎），并留下可复现的证据。
 
+## 分工（先读，别越界）
+
+本 skill 管**流程与治理纪律**：能不能建、按什么证据建、诊断怎么消化、逆向怎么进提议区、Scorecard 怎么出证据。
+
+**文本怎么写**（语法硬约束、排版、`TablePartial`、关系写法、多文件组织、示例与注释）一律看
+`skills/dbml-authoring/`，本文件不重复展开。两边口径以 `docs/skills.md` 的分工表与单一事实源表为准；
+键的机器权威是 `src/dsl/metadata.ts` 的 `META_KEYS`，两份 skill 都只引用、不复制键表。
+
 ## 铁律（踩过坑才写下来的）
 
 1. **无证据不建构件（R9）**：拿不到证据的键**省略**，不要编。省略会降级成 `unknown`
@@ -15,31 +23,29 @@ description: 写 govio-model 的 DBML + 治理 metadata、按校验-修正循环
 2. **修改只能经 govio_\* 工具**（`govio_upsert_table` / `govio_set_metadata` / `govio_remove_table`），
    产出的是**提案**，用户 Apply 后才进 buffer，Save 才落盘。不要用 edit/write/bash 改 `.dbml`。
 3. **三态**：`consistent` / `conflict` / `unknown`。`unknown` 不是错，是不足；不要用启发式猜把它「修」成绿。
-4. **键名权威在 §4 注册表**：未知键会被拒；值只接受 **string / number / bool**（见下文编码约定）。
+4. **键名权威在 `src/dsl/metadata.ts` 的 `META_KEYS`**：未知键会被拒（`META-001`）；值只接受
+   **string / number / bool**。写法与编码见 `skills/dbml-authoring/references/syntax-contract.md` §2–3。
 5. **项目级键不在 DBML 里**：`paradigm` / `lifecycle_state` / 工程级 `owner`·`steward`·`custodian`·
    `system_of_record` 一律写 `model.yaml`（DBML 的 `Project` 块拒绝自定义属性，code 3006）。
 
-## DSL 书写规范
+## DSL 书写口径（只留必须在此可见的事实）
 
-- 一个主题域一个文件（`models/<domain>/<layer>.dbml`），入口文件用 `use * from` 串联。
-- **`use * from` 不传递（F6）**：每个文件只能看见**自己直接 import** 的表。跨域写 `Ref:` 时，
-  引用方必须自己 `use * from './被引用域.dbml'`，否则报 `Table 'x' does not exist in Schema 'public'`。
-  同一文件被多处 import **不会重复建表**。
-- 表块头带 metadata：`Table customer [layer: "source", kind: "entity", domain: "crm"] { … }`。
-- 列定义：`id bigint [pk, increment]`；类型**小写**、参数是类型的一部分（`varchar(32)` / `decimal(18,2)`，F9）。
-- 关系一律**独立 `Ref:` 行**，metadata 写在行尾方括号里：
+完整写法、报错码与排版见 `skills/dbml-authoring/`（`skills/dbml-authoring/references/syntax-contract.md`
+约束全表、`skills/dbml-authoring/references/patterns.md` 可复制骨架）。这里只留建模决策时必须看得见的几条：
 
-  ```dbml
-  Ref: customer.id < orders.customer_id [cardinality: "1:N", evidence: "graph:RELATES_TO", confidence: 0.91]
-  ```
-
-- 复合关系在 `govio_upsert_table.refs[]` 的端点上用 `fields` 数组，左右都按序填写；单列仍可用 `field`。当前 DBML 解析器要求左右列数相同，四列对五列会报 `DSL-5007`，能渲染出原文不等于解析通过。
-
-  命名 ref 块（`Ref fk_x { … }`）里**不能**写自定义属性（实测 code 3063），只能在行内写。
+- **一主题域一文件**：手写工程 `models/<slug>/<domain>.dbml`，入口 `main.dbml` 用 `use * from` 串联；
+  逆向产物落 `models/<slug>/reverse-<source>.dbml`。层用表头 `layer` 区分，不按 layer 拆目录。
+- **`use * from` 不传递（F6）**：每个文件只能看见**自己直接 import** 的表，缺 import 报
+  `Table 'x' does not exist in Schema 'public'`；同一文件被多处 import **不会重复建表**。
+- **关系一律独立 `Ref:` 行**，metadata 写在行尾方括号里；命名 ref 块（`Ref fk_x { … }`）里写自定义
+  属性报 3063。复合关系在 `govio_upsert_table.refs[]` 端点用 `fields` 数组，左右列数必须相同
+  （四对五报 `DSL-5007`，能渲染出原文不等于解析通过）。
+- 类型**小写**、参数是类型的一部分（`varchar(32)` / `decimal(18,2)`，F9）。
 - 逆向产物里会出现 `Metadata Table "<schema>"."<table>" { source: '…' }` 块 —— 那是
   `export(db,'dbml')` 的规范化位置，照原样保留即可。
 
-完整键清单、值类型与编码约定见 `references/dsl-and-metadata.md`。
+`model.yaml` 形状与项目级键见 `references/model-yaml.md`；诊断码 → 修法见
+`skills/dbml-authoring/references/syntax-contract.md` §6–7。
 
 ## metadata 继承约定（R14）
 
@@ -67,11 +73,8 @@ description: 写 govio-model 的 DBML + 治理 metadata、按校验-修正循环
    先按 message 改字段/键，再次调用，不要把同一个错提案推给用户。
 5. 修完再跑一次（编辑器会自动 check）；确认 `summary` 里没有 `error`，且 `unknown` 有出处。
 
-常见根因对照（照搬能省一轮）：`Table 'x' does not exist` → F6 少 import；`3076` → 值没加引号
-（字符串必须带引号）；`3063` → 在命名 ref 块里写 metadata；`3006` → 在 `Project` 块里写自定义属性；
-`decimal` 缺参数 → CM-008；`varchar` 无长度 → CM-007。
-
-更多细节见 `references/validation-loop.md`。
+诊断码 → 修法的对照表在 `skills/dbml-authoring/references/syntax-contract.md` §6–7（唯一一份）；
+本 skill 的流程层根因与「不要做的事」见 `references/validation-loop.md`。
 
 ## 逆向 / 提议区（M6）
 

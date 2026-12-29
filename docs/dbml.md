@@ -258,7 +258,7 @@ govio-model 的 DSL = **DBML v2 + 自定义属性（metadata）**，不是原生
 
 - **唯一合法解析入口**：`src/dsl/parse.ts` 的 `parseModel()` → `Parser.parseDbmlProject()`。
   直接用 `Parser.parse(text, 'dbml')` 是**旧语法**，自定义属性会被语法错误拒掉（见 §5）。
-- **键注册表**：`src/dsl/metadata.ts` 的 `META_KEYS`（54 个键），书写口径速查见 `skills/govio-model/references/dsl-and-metadata.md`。改键先改注册表。
+- **键注册表**：`src/dsl/metadata.ts` 的 `META_KEYS`（54 个键），键位置与允许值速查见 `skills/dbml-authoring/references/syntax-contract.md` §4。改键先改注册表。
 - **值的类型只有三种**：`string` / `number` / `bool`（另允许颜色字面量）。列表、函数依赖、JSON 结构一律**编码成字符串**：
 
 | 键 | 编码 | 例 |
@@ -366,7 +366,7 @@ const json = JSON.parse(ModelExporter.export(db, "json", { isNormalized: false }
 | 富化与可视化（自定义属性、Note、Metadata 块、颜色） | <https://dbml.dbdiagram.io/syntax/enrichment-visualization/> |
 | JS API（`@dbml/core`） | <https://dbml.dbdiagram.io/js-module/core/> |
 | 源仓库与 issue | <https://github.com/holistics/dbml> |
-| **本仓的书写口径**（键、编码、位置、ref 写法） | `skills/govio-model/references/dsl-and-metadata.md` |
+| **本仓的书写口径**（键、编码、位置、ref 写法） | `skills/dbml-authoring/references/syntax-contract.md` |
 | 本仓实测取证（门径、诊断、round-trip 缺陷） | `docs/proposal/probes/dbml/README.md` |
 | 为什么选 DBML 而非画布/纯 DDL | `docs/proposal/2026-12-12-govio-model-spec.md` §4 / §1.1（D9、D3） |
 | 示例模型工程 | `models/sample/`（多文件）、`models/crm/`（逆向产物） |

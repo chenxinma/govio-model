@@ -40,18 +40,17 @@ Agent 的目标不是「一次写对」，而是**把每一条诊断消化掉**�
 
 ## 4. 常见报错 → 根因
 
+**语法层与规则码的对照表唯一在 `skills/dbml-authoring/references/syntax-contract.md` §6–7**
+（`DSL-*` / `META-*` 全表 + 常见报错），本文件不复制。这里只留**流程层**的一条：
+
 | 现象 | 根因 | 修法 |
 |---|---|---|
-| `Table 'x' does not exist in Schema 'public'` | `use * from` **不传递**（F6） | 引用方自己 `use * from './x.dbml'` |
-| `Custom setting … must be a string…`（3076） | 值没加引号 / 写了数组 | `"张三"`、`"a,b"` |
-| `A Custom element can only appear in a Project or a Dep`（3063） | 在命名 ref 块里写 metadata | 改成匿名 `Ref:` 行 + 行尾 `[…]` |
-| `A Project shouldn't have a setting list`（3006） | 在 `Project` 块里写自定义属性 | 项目级键搬 `model.yaml` |
-| `varchar` 无长度 / `decimal` 缺 precision | CM-007 / CM-008 | `varchar(32)` / `decimal(18,2)` |
-| 规则 `unknown`（如 N3-014） | 判据所需输入不在 DSL 里 | 补 `dependencies`，不要编造 |
+| 规则 `unknown`（如 N3-014） | 判据所需输入不在 DSL 里 | 补 `dependencies`（编码见 syntax-contract §3），不要编造 |
 
 ## 5. 不要做的事
 
 - 不要为了让 findings 变绿而删掉 metadata（会把 error 换成更糟的 unknown 链）。
 - 不要用 `edit`/`write`/`bash` 改 `.dbml`：提案 → Apply → Save 是唯一路径。
 - 不要在没有 parse 通过的情况下解释规则结论。
-- 不要自造键名：先查 `references/dsl-and-metadata.md`，再查 `src/dsl/metadata.ts`。
+- 不要自造键名：先查 `skills/dbml-authoring/references/syntax-contract.md` §4（位置与允许值），
+  再查 `src/dsl/metadata.ts`（机器权威）；项目级键的形状见 `references/model-yaml.md`。

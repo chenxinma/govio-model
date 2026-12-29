@@ -5,8 +5,12 @@ description: 手写/修改 govio-model 的 DBML v2 模型文本时的编写指�
 
 # DBML 编写指导（govio-model 口径）
 
-本 skill 管「**文本该怎么写**」；改模型的流程纪律（提案、三态、证据）见 `skills/govio-model/SKILL.md`。
-两份必读底稿：`references/syntax-contract.md`（约束全表）、`references/patterns.md`（可复制骨架）。
+本 skill 管「**文本该怎么写**」；改模型的流程纪律（提案、三态、证据、门槛、Scorecard）见
+`skills/govio-model/SKILL.md`。两份必读底稿：`references/syntax-contract.md`（约束全表）、
+`references/patterns.md`（可复制骨架）。
+
+**分工与单一事实源以 `docs/skills.md` 为准**：语法、编码、键位置、诊断码只在 `syntax-contract.md`
+展开，本 skill 不复制 govio-model 的流程内容；反之它也不复制这里的写法。
 
 **在 Studio / Agent 会话里改模型，走 `govio_*` 工具**（提案 → Apply → Save），不要用 edit/write 直接改
 `.dbml`；只有离线写文档、写夹具、写示例时才直接落文件。
@@ -17,7 +21,7 @@ description: 手写/修改 govio-model 的 DBML v2 模型文本时的编写指�
 |---|---|---|
 | 1 | 语法层是 **DBML v2**：`parse(text,'dbmlv2')` 或 `parseDbmlProject()` | 走 `'dbml'` 旧语法时**所有自定义属性**被拒（`Expected "headercolor","note:"...`） |
 | 2 | 自定义属性值只接受 **string / number / bool**（含颜色字面量） | 数组字面量 `synonyms: ["a"]` → `Must be a string, a color literal...`（DSL-3025/3076） |
-| 3 | 列表/依赖/JSON 一律**字符串编码**：`,` `>` `;` 或 JSON 串 | 见 references/syntax-contract.md §3 编码表 |
+| 3 | 列表/依赖/JSON 一律**字符串编码**：列表与 FD 条间 `,`、`hierarchy` 与 FD 条内 `>`、复合决定子 `+`、结构化值 JSON 串 | 见 references/syntax-contract.md §3 编码表 |
 | 4 | **一列一行**，表名与 `{` 之间可换行，但字段不能挤在一行 | `Table a { id int }` 直接语法错 |
 | 5 | 字符串必须**带引号**；类型名含空格要双引号（`"double precision"`） | 裸标识符报错 |
 | 6 | 类型名**小写**、参数是类型的一部分（`varchar(32)`、`decimal(18,2)`） | `varchar` 无长 → CM-007；`decimal` 无精度 → CM-008 |
@@ -160,7 +164,8 @@ Project <project_slug> {
 - **一主题域一文件**（与 `domain` 键一致，CM-009 判据）、按域名字母序 import，diff 更稳；层用表头 `layer` 区分，一期不要按 layer 拆文件。
 - 不许**循环 import**（A→B 且 B→A）：公共列/共用码表下沉到独立文件（`audit.dbml`、`common.dbml`）。
 - 关系跨域时要么写进子表文件（自己 import 父域），要么统一进 `refs.dbml`；**不要两头都写**（会重复建关系）。
-- 逆向产物单独目录（如 `models/<project>/reverse/`），进提议区，不与正式模型混排。
+- 逆向产物落 `models/<slug>/reverse-<source>.dbml`（`govio_reverse_source` 的 `proposalPath`），
+  进提议区，不与正式模型混排。
 
 ## 5. 示例数据怎么写
 
@@ -226,7 +231,8 @@ Table order_status_example {
 |---|---|
 | 语法约束全表、编码约定、诊断码对照 | `references/syntax-contract.md` |
 | 完整可复制骨架（多文件工程 / 表 / 关系 / partial / 注释） | `references/patterns.md` |
-| 键注册表（54 键、位置、允许值、一期/二期） | `src/dsl/metadata.ts`（权威）、`skills/govio-model/references/dsl-and-metadata.md`（书写口径） |
+| 键注册表（54 键、位置、允许值、一期/二期） | `src/dsl/metadata.ts`（权威）、`references/syntax-contract.md` §4（位置与允许值）、`skills/govio-model/references/model-yaml.md`（项目级键与清单） |
 | DBML 是什么、官方链接 | `docs/dbml.md` |
 | 命名与类型判据 | `config/naming.default.yaml` |
 | 实测取证（门径、诊断形状、多文件） | `docs/proposal/probes/dbml/README.md` |
+| 技能分工与口径基线 | `docs/skills.md` |

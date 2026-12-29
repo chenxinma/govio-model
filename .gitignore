@@ -32,7 +32,10 @@ pilot-log.jsonl
 models/demo01/
 web/.govio/
 .govio/
-.agents/skills/govio*
+# govio* 技能由外部（govio-cli）同步更新，不进本仓；本仓自写的两份仍跟踪
+skills/*
+!skills/govio-model/
+!skills/dbml-authoring/
 
 # 编辑器与系统
 .vscode/

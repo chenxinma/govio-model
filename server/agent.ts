@@ -23,11 +23,11 @@ import type { Project } from "./project.ts";
 import type { WSChatHistoryItem } from "../shared/ws-protocol.ts";
 
 /**
- * 建模技能目录（spec §10 的 `skills/govio-model/`，M6）：
- * 只挂**本仓自带的这一份**（noSkills 仍开着 —— 不引用户全局技能），
- * 技能清单由 pi 注入 system prompt，模型按 description 需要时才读 SKILL.md。
+ * 技能根目录（spec §10 的 `skills/`，M6）：整个 `skills/` 挂上去 ——
+ * `govio-model` 本仓编写，`govio*` 由外部同步、`dbml-authoring` 也放这里（noSkills 仍开着，
+ * 不引用户全局技能）。pi 只把 frontmatter 注入 system prompt，模型按 description 需要时才读 SKILL.md。
  */
-const SKILL_DIR = join(REPO_ROOT, "skills", "govio-model");
+const SKILLS_DIR = join(REPO_ROOT, "skills");
 
 export const APPEND_SYSTEM_PROMPT_PATH = join(REPO_ROOT, "config", "APPEND_SYSTEM.md");
 
@@ -237,7 +237,7 @@ async function create(tools: ToolDefinition[], project: Project, gen: number, mo
     agentDir: getAgentDir(),
     noExtensions: true,
     noSkills: true,
-    additionalSkillPaths: [SKILL_DIR],
+    additionalSkillPaths: [SKILLS_DIR],
     noContextFiles: true,
     appendSystemPrompt: [loadAppendSystemPrompt()],
   });
