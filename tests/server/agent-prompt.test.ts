@@ -15,6 +15,8 @@ test("Studio 从 config/APPEND_SYSTEM.md 读取合并后的提示词并由 pi �
   assert.match(prompt, /三态纪律：证据不足就省略该 metadata 键/);
   assert.match(prompt, /inputs\.entry/);
   assert.match(prompt, /复合 Ref 的工具入参使用 `fields` 数组/);
+  assert.match(prompt, /本地文件访问仅限完成当前建模任务所必需的读取，且必须只读/);
+  assert.match(prompt, /读取、检索与引用，严格限定在 `\.\/models` 目录内/);
 
   const agentDir = mkdtempSync(join(tmpdir(), "govio-agent-prompt-"));
   try {

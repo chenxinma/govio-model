@@ -320,12 +320,29 @@ export function DslPane() {
         {activePath !== null && (
           <button
             type="button"
-            className="button-small"
+            className="dsl-format-btn"
             disabled={deleteProtected || !connected}
             title={deleteProtected ? "main.dbml 与工程入口不可删除" : "删除当前 DBML 文件（立即删除磁盘）"}
+            aria-label="删除文件"
             onClick={deleteActiveFile}
           >
-            删除文件
+            <svg
+              viewBox="0 0 24 24"
+              width="15"
+              height="15"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M3 6h18" />
+              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+              <path d="M10 11v6" />
+              <path d="M14 11v6" />
+            </svg>
           </button>
         )}
       </div>

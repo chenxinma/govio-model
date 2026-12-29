@@ -1547,8 +1547,10 @@ button {
   background: var(--color-surface-card);
   color: var(--color-ink);
 }
+.dsl-toolbar > .button-small:first-child {
+  margin-right: auto;
+}
 .dsl-format-btn {
-  margin-left: auto;
   flex: none;
   width: 28px;
   height: 28px;
@@ -1557,9 +1559,13 @@ button {
   background: transparent;
   color: var(--color-ink-muted);
 }
-.dsl-format-btn:hover {
+.dsl-format-btn:not(:disabled):hover {
   background: var(--color-surface-card);
   color: var(--color-ink);
+}
+.dsl-format-btn:disabled {
+  color: var(--color-ink-faint);
+  cursor: not-allowed;
 }
 .dsl-new-file {
   display: inline-flex;
