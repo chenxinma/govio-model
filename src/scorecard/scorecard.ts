@@ -254,15 +254,15 @@ export function evaluateScoreGate(input: {
 
   const reasons: string[] = [];
   if (blocking.length > 0)
-    reasons.push(`阻塞：${blocking.length} 条 ${manifest.gate.block_on.join("/")} 级 findings → 不得进入 approved（A9）`);
+    reasons.push(`阻塞：有 ${blocking.length} 条 ${manifest.gate.block_on.join("/")} 级问题必须修复，暂不能定稿`);
   else
-    reasons.push(`error 级 findings = 0 → 允许进入 approved（一期唯一门槛，D17）`);
+    reasons.push(`没有阻塞级问题（error = 0），可以进入定稿`);
   if (referenceOnly)
-    reasons.push("仅参考模式：门槛不阻塞定稿，但模式与阈值变更必须写进证据包并出 SC-004 info 留痕");
+    reasons.push("当前是仅参考模式：门槛不阻止定稿，但放宽原因与批准人必须写进评审记录");
   reasons.push(
     input.scorecard.auto_total === null
-      ? "Scorecard 自动类暂无可判定规则（未计分），分数不作为门槛（A10）"
-      : `Scorecard 分数为参考值（auto_total=${input.scorecard.auto_total}），一期不作为门槛（A10）`
+      ? "Scorecard 暂无可判定的规则（未计分），分数不作为门槛"
+      : `Scorecard 分数为参考值（auto_total=${input.scorecard.auto_total}），当前不作为门槛`
   );
   return {
     pass,
@@ -312,7 +312,7 @@ export function manualChecklist(input: {
       code: s.code,
       path: input.manifest.inputs.entry,
       line: 1,
-      message: `缺输入 ${s.missing.join(" / ")} → 降 unknown（D28：不抛、不重试、不阻断）`,
+      message: `缺输入 ${s.missing.join(" / ")}，相关检查暂时无法判定（请补充素材或配置）`,
     });
   if (input.scorecard.categories.some((c) => c.manual === "undecided"))
     items.push({
@@ -320,14 +320,14 @@ export function manualChecklist(input: {
       code: "SC-003",
       path: input.manifest.inputs.entry,
       line: 1,
-      message: "人判三类（Abstraction / Readability / Definitions）未裁决（Agent 草案 + 人裁决；二期升 error）",
+      message: "三类人工评审（抽象合理性 / 可读性 / 定义质量）尚未裁决：请补充证据后由人确认",
     });
   items.push({
     kind: "deferred",
     code: "ST/DV/CV/XS/RV",
     path: input.manifest.inputs.entry,
     line: 1,
-    message: "延后二期（D27/D29/D31）：ST 25 条、DV 17 条、CV-003/005/006、XS-002/010、RV-007；一期不产出这些 findings",
+    message: "以下检查延后二期：星型模型 ST 25 条、Data Vault DV 17 条、CV-003/005/006、XS-002/010、RV-007；一期不会报出这些 findings",
   });
   return items.sort((a, b) =>
     KIND_RANK[a.kind] - KIND_RANK[b.kind]

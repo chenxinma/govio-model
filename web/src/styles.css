@@ -357,15 +357,33 @@ button {
   overflow-y: auto;
   min-height: 0;
 }
+.findings-legend {
+  padding: var(--space-xxs) var(--space-sm);
+  color: var(--color-ink-subtle);
+  border-top: 1px solid var(--color-hairline);
+}
 .finding-row-disabled {
   opacity: 0.45;
   cursor: default;
 }
+.finding-item {
+  border-top: 1px solid var(--color-hairline);
+}
+.finding-row-main {
+  display: flex;
+  align-items: flex-start;
+}
+.finding-row-main .finding-row {
+  flex: 1;
+  min-width: 0;
+  border-top: none;
+}
 .finding-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: flex-start;
-  gap: var(--space-xs);
+  gap: 2px var(--space-xs);
   width: 100%;
   padding: var(--space-xs) var(--space-sm);
   background: transparent;
@@ -379,17 +397,67 @@ button {
 .finding-row:hover {
   background: var(--color-surface-card);
 }
+.finding-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 600;
+}
 .finding-code {
   font-family: var(--font-mono);
   flex: none;
 }
 .finding-message {
-  flex: 1;
+  flex: 1 0 100%;
   min-width: 0;
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
 }
 .finding-line {
   color: var(--color-ink-subtle);
   flex: none;
+  margin-left: auto;
+}
+.finding-expand {
+  flex: none;
+  align-self: stretch;
+  padding: 0 var(--space-xs);
+  background: transparent;
+  border: none;
+  color: var(--color-ink-subtle);
+  cursor: pointer;
+}
+.finding-expand:hover {
+  color: var(--color-ink);
+}
+.finding-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+  padding: var(--space-xs) var(--space-sm) var(--space-sm);
+  background: var(--color-surface-card);
+  border-top: 1px solid var(--color-hairline);
+  color: var(--color-ink-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+.finding-detail-key {
+  display: inline-block;
+  min-width: 3.5em;
+  margin-right: var(--space-xs);
+  color: var(--color-ink);
+  font-weight: 600;
+}
+.finding-example {
+  margin: var(--space-xxs) 0 0;
+  padding: var(--space-xs);
+  background: var(--color-canvas);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro-size);
+  line-height: var(--text-micro-line);
+  white-space: pre-wrap;
+  overflow-x: auto;
 }
 
 /* ---- CanvasPane ---- */
@@ -833,6 +901,29 @@ button {
   border-radius: var(--radius-xs);
   padding: var(--space-xs);
   white-space: pre;
+}
+.proposal-findings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+}
+.proposal-finding {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-xxs);
+  font-size: var(--text-micro-size);
+  line-height: var(--text-micro-line);
+  color: var(--color-ink-muted);
+}
+.proposal-finding-title {
+  color: var(--color-ink);
+}
+.proposal-finding-code {
+  color: var(--color-ink-subtle);
+}
+.proposal-finding-msg {
+  flex-basis: 100%;
 }
 .proposal-chips {
   display: flex;

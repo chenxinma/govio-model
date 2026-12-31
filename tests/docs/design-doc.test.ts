@@ -82,14 +82,14 @@ describe("A1 · 12 节齐（spec §8.1）", () => {
 
   it("第 3–5 节含定义/归属/关系与 unknown 基数", () => {
     assert.match(md, /实体\/表清单/);
-    assert.match(md, /owner \/ steward \/ custodian 三字段独立/);
-    assert.match(md, /unknown（待人工确认，D8\/RV-001）/);
+    assert.match(md, /owner \/ steward \/ custodian 三个角色独立/);
+    assert.match(md, /unknown（待人工确认）/);
   });
 
-  it("第 6 节 findings 按 severity → code → path → line → column 排序", () => {
+  it("第 6 节 findings 按严重度 → 码号 → 文件 → 行 → 列排序", () => {
     const sec = md.split("## 6. ")[1]!.split("\n## 7. ")[0]!;
-    const codes = [...sec.matchAll(/\| (error|warn|info|unknown) \| ([A-Z0-9-]+) \|/g)].map((m) => `${m[1]}:${m[2]}`);
-    const rank: Record<string, number> = { error: 0, warn: 1, info: 2, unknown: 3 };
+    const codes = [...sec.matchAll(/\| (必须修|建议修|提示|待确认) \| ([A-Z0-9-]+) \|/g)].map((m) => `${m[1]}:${m[2]}`);
+    const rank: Record<string, number> = { 必须修: 0, 建议修: 1, 提示: 2, 待确认: 3 };
     const keys = codes.map((c) => {
       const [sev, code] = c.split(":");
       return [rank[sev!]!, code!] as const;
@@ -99,8 +99,8 @@ describe("A1 · 12 节齐（spec §8.1）", () => {
       const [pb, cb] = keys[i]!;
       assert.ok(pa < pb || (pa === pb && ca <= cb), `排序错乱：${codes[i - 1]} → ${codes[i]}`);
     }
-    assert.ok(codes.length > 0, "样例应有 info/unknown findings");
-    assert.match(sec, /按 severity → code → path → line → column 排序/);
+    assert.ok(codes.length > 0, "样例应有提示/待确认 findings");
+    assert.match(sec, /按严重度 → 规则码 → 文件 → 行 → 列排序/);
   });
 
   it("第 11 节给出十类分数与门槛结论，且标注一期不启用阈值", () => {

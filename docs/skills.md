@@ -15,7 +15,7 @@
 | 时机 | 会话**懒创建**：首次 prompt 才 import pi 并 `reload()` |
 | 下发内容 | pi 只把 frontmatter 的 `name` / `description` 注入 system prompt；正文由模型按 description 的 `Use when` 自行 `read` |
 | 关掉什么 | `noExtensions` / `noSkills`（不引用户全局技能）/ `noContextFiles` |
-| 工具白名单 | `read` + `govio_upsert_table` / `govio_set_metadata` / `govio_remove_table` / `govio_reverse_source` —— 没有 edit/write/bash，「只能经 `govio_*` 出提案」是**代码强制**，不是提示词约束 |
+| 工具白名单 | `read` + `govio_check`（只读检查/评审）/ `govio_upsert_table` / `govio_set_metadata` / `govio_remove_table` / `govio_reverse_source` —— 没有 edit/write/bash，「只能经 `govio_*` 出提案」是**代码强制**，不是提示词约束 |
 | 打包 | `package.json` `files` 含 `skills`，随 npm 包分发（`REPO_ROOT` = 安装包根） |
 
 **两个作者域**（git 口径不同，别搞混）：

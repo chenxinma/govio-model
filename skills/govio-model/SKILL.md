@@ -22,6 +22,7 @@ description: 写 govio-model 的 DBML + 治理 metadata、按校验-修正循环
    进「人工确认清单」，编造会变成假合规，且会在定稿门槛上被查出。
 2. **修改只能经 govio_\* 工具**（`govio_upsert_table` / `govio_set_metadata` / `govio_remove_table`），
    产出的是**提案**，用户 Apply 后才进 buffer，Save 才落盘。不要用 edit/write/bash 改 `.dbml`。
+   只读检查/评审用 `govio_check`（先拿真实 findings，不要凭空判断）。
 3. **三态**：`consistent` / `conflict` / `unknown`。`unknown` 不是错，是不足；不要用启发式猜把它「修」成绿。
 4. **键名权威在 `src/dsl/metadata.ts` 的 `META_KEYS`**：未知键会被拒（`META-001`）；值只接受
    **string / number / bool**。写法与编码见 `skills/dbml-authoring/references/syntax-contract.md` §2–3。
@@ -56,6 +57,16 @@ description: 写 govio-model 的 DBML + 治理 metadata、按校验-修正循环
   现在不要假设它会兜底）。
 - **不要为了「看起来完整」逐表复制同一个值**：一旦值与工程级不一致，GV 组判据会按表级为准报冲突。
 - 覆盖是有代价的：表级 `lifecycle_state: "approved"` 会盖住工程级，定稿前要一致。
+
+## 评审回答规范（给不懂治理术语的读者看）
+
+- 评审前先调 `govio_check` 拿当前模型的真实结果；回答按「结论 → 必须修 → 建议修 → 需要你确认」组织。
+- 每条写清：位置、白话原因、怎么改（附可复制 DBML 示例）。术语首次出现用括号解释
+  （如「传递依赖（A 决定 B、B 又决定 C）」）。
+- 不要把内部决策编号（D28 / R7 / §4 等）或「降 unknown」这类机制词摆在用户面前；
+  `unknown` 说成「还缺什么、要谁确认」。规则码号可括号保留供追溯。
+- 细节说明卡统一来自 `src/semantics/explain.ts`（`ruleHelp(code)` 的 title/why/fix/example），
+  不要另写一套口径。
 
 ## 校验-修正循环（diags / findings 回喂）
 

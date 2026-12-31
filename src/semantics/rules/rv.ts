@@ -39,8 +39,8 @@ const RV001: RuleDefinition = {
       .map((e) => `${e.table ?? "?"}(${e.fields.join(",")})`)
       .join(" → ");
     return note(
-      `关系 ${what} 的基数未确认（cardinality: ${card ?? "缺失"}）—— 逆向无法从 SQL 得到基数（D8），` +
-        `已在人工确认清单里；确认后写 cardinality: "1:1" / "1:N" / "M:N"`,
+      `关系 ${what} 的基数还没确认（cardinality: ${card ?? "缺失"}）。外键本身看不出是一对一还是一对多，` +
+        `请人工确认后写 cardinality: "1:1" / "1:N" / "M:N"`,
       refAt(ctx, ctx.index)
     );
   },
@@ -58,8 +58,8 @@ const RV002: RuleDefinition = {
     if (!tokens.every((t) => t.toLowerCase().startsWith("name:"))) return ok();
     const what = ctx.ends.map((e) => `${e.table ?? "?"}(${e.fields.join(",")})`).join(" → ");
     return note(
-      `关系 ${what} 的证据只有名称相似（${tokens.join(", ")}）—— 不足以为关系定论：` +
-        `补值重叠（explore:overlap=…）、图谱（graph:RELATES_TO）或人确认（human）后再采纳`,
+      `关系 ${what} 的证据只有名称相似（${tokens.join(", ")}）。仅凭名字不能认定关系：` +
+        `请补值重叠抽查（explore:overlap=…）、图谱（graph:RELATES_TO）或人工确认（human）后再采纳`,
       refAt(ctx, ctx.index)
     );
   },
@@ -77,7 +77,7 @@ const RV003: RuleDefinition = {
       if (c !== undefined && c < min)
         out.push(
           violation(
-            `表 "${t.name}" 的 confidence ${c} < 阈值 ${min}，却已在正式模型里 —— 低置信构件应先留提议区（R9），人确认后再采纳`,
+            `表 "${t.name}" 的置信度 ${c} 低于阈值 ${min}，却已经进入正式模型。低置信内容应先留在提议区，补齐证据或经人工确认后再采纳`,
             tableAt(ctx, t.name)
           )
         );
@@ -87,8 +87,8 @@ const RV003: RuleDefinition = {
       if (c === undefined || c >= min) return;
       out.push(
         violation(
-          `关系（ref #${index + 1}）的 confidence ${c} < 阈值 ${min}，却已在正式模型里 —— ` +
-            `低置信构件应先留提议区（R9），人确认后再采纳`,
+          `关系（第 ${index + 1} 条）的置信度 ${c} 低于阈值 ${min}，却已经进入正式模型。` +
+            `请先留在提议区，补齐证据或经人工确认后再采纳`,
           refAt(ctx, index)
         )
       );
@@ -108,7 +108,7 @@ const RV004: RuleDefinition = {
     return violations(
       rewrites.map((r) =>
         note(
-          `字段 ${r.table}.${r.field} 的类型被归一改写：${r.before} → ${r.after}（不归一会让 DBML 把类型当标识符加引号，R1）`,
+          `字段 ${r.table}.${r.field} 的类型在导入时被归一改写：${r.before} → ${r.after}（避免导出 DDL 时被当成标识符加引号）`,
           { path: r.path, ...(r.line !== undefined ? { line: r.line } : {}), ...(r.column !== undefined ? { column: r.column } : {}) }
         )
       )
@@ -128,16 +128,16 @@ const RV005: RuleDefinition = {
       return ctx.graph.tables.includes(source!)
         ? ok()
         : violation(
-            `表 "${ctx.table.name}" 的 source "${source}" 在 TDS/图谱元数据中不存在 —— 贴源模型引用了未登记的源表（要么补登记，要么改 source）`,
+            `表 "${ctx.table.name}" 的 source "${source}" 在 TDS/图谱里查不到。请确认源表已登记，或修正 source`,
             tableAt(ctx, ctx.table.name)
           );
     const known = ctx.reverse?.sources?.find((s) => s.source === source)?.registered;
     if (typeof known === "boolean")
       return known
         ? ok()
-        : violation(`表 "${ctx.table.name}" 的 source "${source}" 未在 TDS/图谱中登记`, tableAt(ctx, ctx.table.name));
+        : violation(`表 "${ctx.table.name}" 的 source "${source}" 还没有在 TDS/图谱登记。请补登记或修正 source`, tableAt(ctx, ctx.table.name));
     return unknown(
-      `表 "${ctx.table.name}" 的 source "${source}" 是否已在 TDS/图谱登记无法判定（缺图谱/TDS 元数据）—— 降 unknown，进人工确认清单`
+      `无法确认表 "${ctx.table.name}" 的 source "${source}" 是否已在 TDS/图谱登记（缺图谱/TDS 元数据）。请补充元数据或交人工确认`
     );
   },
 };
@@ -154,9 +154,9 @@ const RV006: RuleDefinition = {
     return violations(
       pending.map((p) =>
         note(
-          `提议区有未处理构件：${p.kind} ${p.subject}` +
+          `提议区有未处理内容：${p.kind} ${p.subject}` +
             `${p.evidence !== undefined ? `（evidence: ${p.evidence}）` : ""}` +
-            ` —— 采纳或拒绝后再定稿（未处理的提议不进正式模型）`
+            `。请采纳或拒绝并留痕后再定稿（未处理的提议不会进入正式模型）`
         )
       )
     );

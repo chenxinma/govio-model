@@ -6,7 +6,7 @@ export const FIRST_TABLE_PROMPT =
 export const SAMPLE_PROMPTS: readonly string[] = [
   FIRST_TABLE_PROMPT,
   "为当前模型的表补全缺失的 definition、term_id 与 owner 等治理属性。",
-  "检查当前模型的命名规范与 3NF 传递依赖问题，并给出修改提案。",
+  "检查当前模型的命名、重复列（传递依赖）和缺失说明问题，并用白话给出修改建议和示例。",
 ];
 
 /** 画布 `+ 新建表` 插入的最小 DBML 模板（置脏 → debounce check） */

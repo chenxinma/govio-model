@@ -54,9 +54,7 @@
     "build:web": "npm --prefix web run build",
     "serve": "node server/serve.ts",
     "golden:update": "node scripts/golden-update.mjs",
-    "probe:shapes": "node scripts/probe-shapes.mjs",
-    "probe:m1": "node scripts/probe-m1.mjs",
-    "gen:checks": "node scripts/gen-checks.mjs",
+    "clean": "node scripts/clean.mjs",
     "verify:a3": "node scripts/verify-a3.ts",
     "verify:a5": "node scripts/verify-a5.ts"
   },

@@ -27,6 +27,7 @@ import {
 import { resolveInProject, projectSources, projectDirPrefix } from "./project.ts";
 import type { Project } from "./project.ts";
 import { runnerFromEnv } from "../src/reverse/cli.ts";
+import { SEVERITY_HELP, ruleHelp } from "../src/semantics/explain.ts";
 import type { CliRunner } from "../src/reverse/cli.ts";
 import { reverseSource } from "../src/reverse/pipeline.ts";
 import type { WSProposal } from "../shared/ws-protocol.ts";
@@ -134,8 +135,15 @@ function findingsBlock(proposalFindings: WSProposal["findings"], ok: boolean): s
   if (!ok) lines.push("parse 失败（提案文本有语法错，先修再重提）");
   if (proposalFindings.length === 0) lines.push("校验：无 error/warn findings");
   else {
-    lines.push("校验 findings（用户 Apply 前可见；error 会阻塞定稿）：");
-    for (const f of proposalFindings) lines.push(`  ${f.severity.toUpperCase()} ${f.code}${f.line !== undefined ? `:${f.line}` : ""} ${f.message}`);
+    lines.push("校验 findings（用户 Apply 前可见；必须修的问题会阻塞定稿）：");
+    for (const f of proposalFindings) {
+      const help = ruleHelp(f.code);
+      const sev = SEVERITY_HELP[f.severity as keyof typeof SEVERITY_HELP];
+      lines.push(
+        `  [${sev?.label ?? f.severity}] ${f.code} ${help.title}${f.line !== undefined ? `:${f.line}` : ""} ${f.message}`,
+        `    怎么改：${help.fix}`
+      );
+    }
   }
   return lines.join("\n");
 }
@@ -192,6 +200,69 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
     summary: string;
     op: "create" | "update" | "delete";
   }
+
+  /** 只读评审：把当前 draft 的真实检查结果 + 白话解释返回给 Agent（不写盘、不产生提案） */
+  const checkTool = defineTool({
+    name: "govio_check",
+    label: "Govio Check",
+    description:
+      "只读运行当前工程的检查链（解析 → 规则），返回当前 draft 的问题清单、白话原因与修改示例。" +
+      "评审/解释模型前先调用本工具，不要凭空判断；不写盘、不产生提案。",
+    promptGuidelines: [
+      "用户要求评审/检查模型时先用 govio_check 拿真实结果，再按「必须修 / 建议修 / 待确认」分组回答",
+      "每条问题给出位置、白话原因、怎么改和可复制的 DBML 示例；不要引用内部决策代号",
+    ],
+    parameters: Type.Object({
+      severity: Type.Optional(
+        Type.Union(
+          ["error", "warn", "info", "unknown"].map((s) => Type.Literal(s)) as [
+            ReturnType<typeof Type.Literal<"error">>,
+            ReturnType<typeof Type.Literal<"warn">>,
+            ReturnType<typeof Type.Literal<"info">>,
+            ReturnType<typeof Type.Literal<"unknown">>,
+          ],
+          { description: "只看某一级别（省略 = 全部）" }
+        )
+      ),
+      limit: Type.Optional(Type.Number({ description: "最多返回多少条（默认 20，最大 100）" })),
+    }),
+    execute: async (_toolCallId, params) => {
+      const project = deps.getProject();
+      if (!project) return textResult(NO_PROJECT);
+      const result = deps.runCheck(deps.getDrafts());
+      const all = result.findings;
+      const filtered = params.severity ? all.filter((f) => f.severity === params.severity) : all;
+      const limit = Math.min(Math.max(Math.round(params.limit ?? 20), 1), 100);
+      const s = result.summary;
+      const lines: string[] = [
+        `校验结果：${result.ok ? "解析通过" : "解析失败（请先修语法）"}｜` +
+          `必须修 ${s.error ?? 0} · 建议修 ${s.warn ?? 0} · 提示 ${s.info ?? 0} · 待确认 ${s.unknown ?? 0}`,
+      ];
+      if (project.manifest.targets === undefined || project.manifest.targets.length === 0) {
+        // 仅提醒 Agent 缺口，不替用户修改配置
+        lines.push("提示：model.yaml 未声明 targets（目标方言），方言相关检查标为待确认。");
+      }
+      if (filtered.length === 0) {
+        lines.push(params.severity ? `没有 ${params.severity} 级别的问题。` : "没有发现问题。");
+      } else {
+        lines.push(`问题清单（按严重度排序，显示 ${Math.min(filtered.length, limit)} / ${filtered.length} 条）：`);
+        for (const f of filtered.slice(0, limit)) {
+          const help = ruleHelp(f.code);
+          const sev = SEVERITY_HELP[f.severity];
+          lines.push(
+            `[${sev.label}] ${help.title}（${f.code}）${f.path}:${f.line}`,
+            `  问题：${f.message}`,
+            `  为什么：${help.why}`,
+            `  怎么改：${help.fix}`,
+            ...(help.example !== undefined ? [`  示例：\n${help.example.split("\n").map((l) => `    ${l}`).join("\n")}`] : [])
+          );
+        }
+        if (filtered.length > limit)
+          lines.push(`还有 ${filtered.length - limit} 条未列出（可用 severity 过滤或调大 limit）。`);
+      }
+      return textResult(lines.join("\n"));
+    },
+  });
 
   const upsertTable = defineTool({
     name: "govio_upsert_table",
@@ -508,5 +579,5 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
     },
   });
 
-  return [upsertTable, setMetadata, removeTable, reverseSourceTool];
+  return [checkTool, upsertTable, setMetadata, removeTable, reverseSourceTool];
 }

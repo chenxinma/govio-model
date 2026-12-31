@@ -18,6 +18,7 @@ import type { CheckDef } from "../semantics/checks.ts";
 import type { TriState } from "../semantics/rule.ts";
 import type { ModelManifest } from "../project/manifest.ts";
 import type { Scorecard } from "./scorecard.ts";
+import { CATEGORY_HELP } from "../semantics/explain.ts";
 
 export interface ScReport {
   findings: Finding[];
@@ -103,7 +104,7 @@ export function runScChecks(input: ScInput): ScReport {
   } else if (input.scorecard.auto_total < th.total) {
     states["SC-001"] = "conflict";
     push("SC-001", severityOf("SC-001"),
-      `Scorecard 总分 ${input.scorecard.auto_total} < 配置阈值 ${th.total}（按范式档位 ${input.manifest.paradigm}）`);
+      `Scorecard 总分 ${input.scorecard.auto_total} 低于配置阈值 ${th.total}（当前范式 ${input.manifest.paradigm}）`);
   } else states["SC-001"] = "consistent";
 
   // ---- SC-002 单类低于阈值（同上，一期停用）----
@@ -118,7 +119,7 @@ export function runScChecks(input: ScInput): ScReport {
     }
     if (violations.length > 0) {
       states["SC-002"] = "conflict";
-      push("SC-002", severityOf("SC-002"), `单类得分低于阈值：${violations.join("；")}`);
+      push("SC-002", severityOf("SC-002"), `单类得分低于配置阈值：${violations.join("；")}`);
     } else states["SC-002"] = "consistent";
   }
 
@@ -126,10 +127,11 @@ export function runScChecks(input: ScInput): ScReport {
   if (!defOf("SC-003")?.enabled) skipped.push("SC-003");
   else {
     const undecided = input.scorecard.categories.filter((c) => c.manual === "undecided").map((c) => c.category);
+    const labels = undecided.map((c) => CATEGORY_HELP[c]?.label ?? c);
     states["SC-003"] = "consistent"; // info 留痕不是违规（本地共创口径与 rule.note 一致）
     if (undecided.length > 0)
       push("SC-003", severityOf("SC-003"),
-        `人判三类未裁决：${undecided.join(" / ")}（Agent 草案 + 人裁决；一期 info 不阻塞，进人工确认清单；二期升 error）`);
+        `以下三类需要人工裁决：${labels.join(" / ")}。请补充证据后由人确认；当前只作提示，不阻塞定稿`);
   }
 
   // ---- SC-004 门槛被放宽（仅参考模式 + 工程级规则覆盖，留痕）----
@@ -138,8 +140,8 @@ export function runScChecks(input: ScInput): ScReport {
     states["SC-004"] = "consistent"; // info 留痕
     if (input.manifest.gate.mode === "reference_only")
       push("SC-004", severityOf("SC-004"),
-        "门槛被放宽：当前为「仅参考」模式（gate.mode = reference_only）—— 分数与 findings 照算但不定稿阻塞。" +
-        "模式变更必须写进证据包：谁、何时、为何（spec §5.2）");
+        "门槛已放宽：当前是「仅参考」模式（gate.mode = reference_only）—— 分数和 findings 照常计算，但不阻止定稿。" +
+        "请在评审记录里写明是谁、何时、为何这样设置");
     // 只对「放宽」留痕：关规则、或 severity 变松（收紧不算放宽，D30/R13）
     const loosened = input.checks.filter((c) =>
       c.override && (!c.enabled || SEVERITY_RANK[c.severity] > SEVERITY_RANK[c.defaultSeverity])
@@ -147,8 +149,8 @@ export function runScChecks(input: ScInput): ScReport {
     for (const c of loosened) {
       const o = c.override!;
       push("SC-004", severityOf("SC-004"),
-        `规则级覆盖留痕：${c.code} ${o.changed.join("；")}（reason: ${o.reason}；approved_by: ${o.approved_by}）——` +
-        `说明书第 11 节双口径呈报，门槛按覆盖后算（D30/R13）`);
+        `规则覆盖留痕：${c.code} ${o.changed.join("；")}（原因：${o.reason}；批准人：${o.approved_by}）。` +
+        `说明书第 11 节会同时展示默认与覆盖后的口径，门槛按覆盖后的规则计算`);
     }
   }
 
@@ -157,11 +159,11 @@ export function runScChecks(input: ScInput): ScReport {
   else if (input.previousTotal === undefined || input.previousTotal === null) {
     states["SC-005"] = "unknown";
     push("SC-005", "unknown",
-      "无上版 Scorecard 分数可比（pilot-log 尚无基线）→ 按 D28 降 unknown，进人工确认清单，不阻塞");
+      "还没有上一版 Scorecard 分数可比较（pilot-log 尚无基线），首次记录不影响定稿");
   } else if (input.scorecard.auto_total !== null && input.scorecard.auto_total < input.previousTotal) {
     states["SC-005"] = "conflict";
     push("SC-005", severityOf("SC-005"),
-      `Scorecard 总分比上版下降：${input.previousTotal} → ${input.scorecard.auto_total}`);
+      `Scorecard 总分比上一版下降：${input.previousTotal} → ${input.scorecard.auto_total}。请对比本次新增的阻塞项与冲突规则`);
   } else states["SC-005"] = "consistent";
 
   return { findings, states, skipped };

@@ -9,7 +9,7 @@ import { linter, setDiagnostics } from "@codemirror/lint";
 import { EditorView, keymap } from "@codemirror/view";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { basename, isProtectedDbmlFile } from "../path.ts";
-import { SEVERITY_LETTER } from "../severity.ts";
+import { FindingRow } from "./FindingRow.tsx";
 import { useStore } from "../store.ts";
 import { send } from "../ws.ts";
 import { dbmlLanguage } from "../dsl-lang/dbml.ts";
@@ -391,6 +391,9 @@ export function DslPane() {
         </div>
         {findingsOpen && (
           <div className="findings-list">
+            <div className="findings-legend t-micro">
+              E 必须修 · W 建议修 · I 提示 · U 待确认；点行定位，▸ 看原因与改法
+            </div>
             {visibleFindings.length === 0 && (
               <div className="findings-empty t-caption t-subtle">
                 {findingsFilter ? "没有符合筛选的 findings。" : "暂无 findings。"}
@@ -402,34 +405,25 @@ export function DslPane() {
               const inClosure = files[f.path] !== undefined;
               const manifestFinding = !inClosure && isManifestFinding(f.path);
               return (
-                <button
+                <FindingRow
                   key={`${f.path}:${f.line}:${f.code}:${i}`}
-                  type="button"
-                  className={`finding-row${inClosure || manifestFinding ? "" : " finding-row-disabled"}`}
+                  finding={f}
                   disabled={!inClosure && !manifestFinding}
-                  title={
+                  titleHint={
                     inClosure
                       ? undefined
                       : manifestFinding
                         ? "打开工程设置（model.yaml）"
                         : `${basename(f.path)} 不在 DSL 闭包内，不可定位`
                   }
-                  onClick={() => {
+                  onLocate={() => {
                     if (inClosure) {
                       requestLocate({ path: f.path, line: f.line, column: f.column });
                     } else if (manifestFinding) {
                       setSettingsOpen(true);
                     }
                   }}
-                >
-                  <span className={`sev-badge sev-${f.severity}`}>{SEVERITY_LETTER[f.severity]}</span>
-                  <span className="finding-code">{f.code}</span>
-                  <span className="finding-message">{f.message}</span>
-                  <span className="finding-line t-caption">
-                    {basename(f.path)}:{f.line}
-                    {manifestFinding ? " · 设置" : ""}
-                  </span>
-                </button>
+                />
               );
             })}
           </div>

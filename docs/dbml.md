@@ -1,6 +1,6 @@
 # 什么是 DBML
 
-> 面向 govio-model 的 DBML 入门与速查 · 2026-12-26 · 实测环境：`@dbml/core` 13.1.1（见 `docs/proposal/probes/dbml/`）
+> 面向 govio-model 的 DBML 入门与速查 · 2026-12-26 · 实测环境：`@dbml/core` 13.1.1（契约见 `tests/contracts/`）
 
 **一句话**：DBML（Database Markup Language）是一个开源的**纯文本数据库模式描述语言**——用类似 SQL 但更接近人类阅读习惯的语法写表、字段、索引、关系、枚举，然后由工具把它画成 ER 图、生成文档、或翻译成各方言 DDL。
 
@@ -230,7 +230,7 @@ Project sample {
 }
 ```
 
-实测约束（`docs/proposal/probes/dbml/`、`models/sample/main.dbml` 注释）：
+实测约束（`tests/contracts/dbml-core.test.mjs`、`models/sample/main.dbml` 注释）：
 
 - `use * from` **不传递**：每个文件只能看见自己**直接** import 的表；跨文件引用时，引用方必须自己 import 被引用方。
 - 同一文件被多处 import 不会重复建表。
@@ -367,7 +367,7 @@ const json = JSON.parse(ModelExporter.export(db, "json", { isNormalized: false }
 | JS API（`@dbml/core`） | <https://dbml.dbdiagram.io/js-module/core/> |
 | 源仓库与 issue | <https://github.com/holistics/dbml> |
 | **本仓的书写口径**（键、编码、位置、ref 写法） | `skills/dbml-authoring/references/syntax-contract.md` |
-| 本仓实测取证（门径、诊断、round-trip 缺陷） | `docs/proposal/probes/dbml/README.md` |
+| 本仓实测取证（门径、诊断、round-trip 缺陷） | `tests/contracts/dbml-core.test.mjs` |
 | 为什么选 DBML 而非画布/纯 DDL | `docs/proposal/2026-12-12-govio-model-spec.md` §4 / §1.1（D9、D3） |
 | 示例模型工程 | `models/sample/`（多文件）、`models/crm/`（逆向产物） |
 

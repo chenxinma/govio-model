@@ -184,7 +184,7 @@ function loadRows(runner: CliRunner, opts: ReverseOptions, df: string, sql: stri
       rows: [],
       finding: {
         code: "CFG-072", severity: "error", path, line: 1, column: 1, source: "rule",
-        message: `govio-cli 返回的 ${df} 结构不符合实测形状（期望 {success, schema[], sample[]}）—— 不猜，降 unknown`,
+        message: `govio-cli 返回的 ${df} 结构不符合预期（需要包含 sample 列表），本次无法判定，不猜测`,
       },
     };
   }
@@ -469,7 +469,7 @@ export function reverseSource(opts: ReverseOptions): ReverseResult {
   if (!Array.isArray(list)) {
     return emptyResult(opts, [{
       code: "CFG-070", severity: "error", path, line: 1, column: 1, source: "rule",
-      message: "govio-cli `observe info --datasource` 返回的不是数据源名数组 —— 不猜，降 unknown",
+      message: "govio-cli `observe info --datasource` 返回的不是数据源名列表，本次无法判定，不猜测",
     }]);
   }
   if (!list.includes(opts.datasource)) {

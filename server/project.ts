@@ -25,6 +25,7 @@ import { collectSources, parseModel } from "../src/dsl/parse.ts";
 import type { DslSource } from "../src/dsl/types.ts";
 import type { Finding } from "../src/dsl/types.ts";
 import type { NewProjectSource, ProjectSummary } from "../shared/ws-protocol.ts";
+import { yamlScalar } from "../shared/yaml-scalar.ts";
 
 export interface Project {
   /** 工程目录绝对路径（model.yaml 所在） */
@@ -311,14 +312,6 @@ function normalizeSource(source: NewProjectSource): NewProjectSource {
     "PROJECT_SOURCE_INVALID",
     'source 仅支持 {kind:"blank"} 或 {kind:"dbml", text:string}（不支持 SQL DDL）'
   );
-}
-
-/** YAML 标量：安全 plain 不加引号（与样例对齐），歧义/特殊字符用 JSON 双引号（仍是合法 YAML） */
-function yamlScalar(value: string): string {
-  const plainSafe = /^[A-Za-z][A-Za-z0-9_./-]*$/;
-  const ambiguous = ["true", "false", "null", "yes", "no", "on", "off", "~"].includes(value.toLowerCase()) ||
-    /^[-+]?[0-9._]+$/.test(value);
-  return plainSafe.test(value) && !ambiguous ? value : JSON.stringify(value);
 }
 
 /** 新建 model.yaml：键序固定、LF、无时间戳（A1）；字段与 models/sample/model.yaml 对齐 */

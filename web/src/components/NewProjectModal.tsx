@@ -8,6 +8,7 @@
 import { useState } from "react";
 import { useStore } from "../store.ts";
 import { send } from "../ws.ts";
+import { yamlScalar } from "../../../shared/yaml-scalar.ts";
 
 type SourceKind = "blank" | "dbml";
 type Step = 1 | 2 | 3;
@@ -26,17 +27,6 @@ function slugify(name: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/-{2,}/g, "-")
     .replace(/^-+|-+$/g, "");
-}
-
-/**
- * 与服务端 server/project.ts 的 yamlScalar 同规则（勿单边改）：
- * 安全 plain 不加引号；歧义/特殊字符（中文、空格、YAML 关键字等）用 JSON 双引号。
- */
-function yamlScalar(value: string): string {
-  const plainSafe = /^[A-Za-z][A-Za-z0-9_./-]*$/;
-  const ambiguous = ["true", "false", "null", "yes", "no", "on", "off", "~"].includes(value.toLowerCase()) ||
-    /^[-+]?[0-9._]+$/.test(value);
-  return plainSafe.test(value) && !ambiguous ? value : JSON.stringify(value);
 }
 
 const ENTRY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*\.dbml$/;

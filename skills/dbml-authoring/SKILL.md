@@ -15,6 +15,9 @@ description: 手写/修改 govio-model 的 DBML v2 模型文本时的编写指�
 **在 Studio / Agent 会话里改模型，走 `govio_*` 工具**（提案 → Apply → Save），不要用 edit/write 直接改
 `.dbml`；只有离线写文档、写夹具、写示例时才直接落文件。
 
+**被要求评审 .dbml 时**：先用 `govio_check` 拿真实检查结果，按 `skills/govio-model/SKILL.md`
+的「评审回答规范」输出白话解释 + 可复制示例，不要堆术语或内部编号。
+
 ## 0. 九条硬约束（违反必报错）
 
 | # | 约束 | 违反后果 |
@@ -234,5 +237,5 @@ Table order_status_example {
 | 键注册表（54 键、位置、允许值、一期/二期） | `src/dsl/metadata.ts`（权威）、`references/syntax-contract.md` §4（位置与允许值）、`skills/govio-model/references/model-yaml.md`（项目级键与清单） |
 | DBML 是什么、官方链接 | `docs/dbml.md` |
 | 命名与类型判据 | `config/naming.default.yaml` |
-| 实测取证（门径、诊断形状、多文件） | `docs/proposal/probes/dbml/README.md` |
+| 实测取证（门径、诊断形状、多文件） | `tests/contracts/dbml-core.test.mjs` |
 | 技能分工与口径基线 | `docs/skills.md` |

@@ -4,7 +4,7 @@
  * 与 govio-map 的差异（govio-model 的裁决）：
  *   · 不装 pi-subagents / 全局扩展（noExtensions/noSkills/noContextFiles）——
  *     本应用的工具经 customTools 注入，治理约束经 appendSystemPrompt 从 config/APPEND_SYSTEM.md 注入，不靠全局资源。
- *   · tools 白名单只放 read + 三个 govio 工具：**Agent 不能绕开 draft 模型直接写盘**
+ *   · tools 白名单只放 read + govio_* 工具（只读检查/提案/逆向）：**Agent 不能绕开 draft 模型直接写盘**
  *     （edit/write/bash 不在白名单里），模型修改只能走 proposal → 用户 Apply。
  *   · 会话懒创建（首次 prompt 才建）：模型未配置时画布/校验链不受影响，chat 栏降级提示。
  *   · 会话按工程隔离：目录 `<数据根>/.govio-model/sessions/<project-key>/`（数据根 = GOVIO_HOME ??
@@ -249,8 +249,8 @@ async function create(tools: ToolDefinition[], project: Project, gen: number, mo
     resourceLoader,
     sessionManager,
     customTools: tools,
-    // 白名单：read（看工程文件）+ govio 工具（含 M6 逆向，只读）；写盘类工具一律不给
-    tools: ["read", "govio_upsert_table", "govio_set_metadata", "govio_remove_table", "govio_reverse_source"],
+    // 白名单：read（看工程文件）+ govio 工具（只读检查/提案/逆向）；写盘类工具一律不给
+    tools: ["read", "govio_check", "govio_upsert_table", "govio_set_metadata", "govio_remove_table", "govio_reverse_source"],
   });
   if (gen === generation) session = s;
   if (modelSpec) {

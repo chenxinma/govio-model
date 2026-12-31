@@ -12,6 +12,7 @@ import { filterCommands, loadCommands, parseSlashCommand } from "../commands/reg
 import type { CommandContext, SlashCommand } from "../commands/types.ts";
 import { diffLines } from "../diff.ts";
 import { severityClass, severityLetter } from "../severity.ts";
+import { ruleHelp } from "../../../src/semantics/explain.ts";
 import { useStore, type BatchApplyItem, type ChatItem, type ProcessTool } from "../store.ts";
 import { SAMPLE_PROMPTS } from "../prompts.ts";
 import { send } from "../ws.ts";
@@ -62,14 +63,16 @@ function ProposalCard({ proposal }: { proposal: WSProposal }) {
         <pre className="proposal-block">{proposal.block}</pre>
       )}
       {proposal.findings.length > 0 && (
-        <div className="proposal-chips">
+        <div className="proposal-findings">
           {proposal.findings.map((f, i) => (
-            <span key={`${f.code}:${i}`} className="proposal-chip">
+            <div key={`${f.code}:${i}`} className="proposal-finding">
               <span className={`sev-badge ${severityClass(f.severity)}`}>
                 {severityLetter(f.severity)}
               </span>
-              {f.code}
-            </span>
+              <span className="proposal-finding-title">{ruleHelp(f.code).title}</span>
+              <span className="proposal-finding-code t-mono">{f.code}</span>
+              <span className="proposal-finding-msg">{f.message}</span>
+            </div>
           ))}
         </div>
       )}

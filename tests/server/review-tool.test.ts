@@ -1,0 +1,77 @@
+/** govio_check：只读评审工具（先拿真实 findings，再白话解释） */
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { loadProject } from "../../server/project.ts";
+import { runCheck } from "../../server/check-bridge.ts";
+import { buildGovioTools } from "../../server/tools.ts";
+import type { WSProposal } from "../../shared/ws-protocol.ts";
+
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+type AnyTool = ReturnType<typeof buildGovioTools>[number];
+async function runTool(tool: AnyTool, params: Record<string, unknown>): Promise<string> {
+  const res = await (
+    tool.execute as unknown as (id: string, p: Record<string, unknown>) => Promise<{
+      content: { text?: string }[];
+    }>
+  )("call-1", params);
+  return res.content.map((p) => p.text ?? "").join("\n");
+}
+
+describe("govio_check（只读评审工具）", () => {
+  const project = loadProject(join(ROOT, "models/sample"));
+  const proposals: WSProposal[] = [];
+  const tools = buildGovioTools({
+    getProject: () => project,
+    getDrafts: () => ({}),
+    runCheck: (drafts) => runCheck(project, drafts),
+    pushProposal: (p) => proposals.push(p),
+  });
+  const tool = tools.find((t) => t.name === "govio_check")!;
+
+  it("工具已注册，且不产生提案/不写盘", async () => {
+    assert.ok(tool, "缺少 govio_check 工具");
+    const text = await runTool(tool, { limit: 50 });
+    assert.equal(proposals.length, 0, "只读工具不得产生提案");
+    assert.match(text, /校验结果：解析通过/);
+    assert.match(text, /必须修 2/);
+  });
+
+  it("返回白话标题、问题、为什么、怎么改与示例", async () => {
+    const text = await runTool(tool, { severity: "error" });
+    assert.match(text, /N3-003/);
+    assert.match(text, /传递依赖/);
+    assert.match(text, /为什么/);
+    assert.match(text, /怎么改/);
+    assert.match(text, /示例/);
+    assert.doesNotMatch(text, /\b[DR]\d{2}\b|§\s?\d+|降 unknown/, "不应把内部代号/机制词回给用户");
+  });
+
+  it("severity 过滤与 limit 生效", async () => {
+    const text = await runTool(tool, { severity: "error", limit: 1 });
+    assert.match(text, /显示 1 \/ 2 条/);
+    assert.match(text, /还有 1 条未列出/);
+    const none = await runTool(tool, { severity: "info", limit: 0 });
+    assert.match(none, /提示|没有/);
+  });
+
+  it("Agent 工具白名单包含 govio_check（否则 pi 不会把它交给模型）", () => {
+    const src = readFileSync(join(ROOT, "server/agent.ts"), "utf8");
+    const line = src.split("\n").find((l) => l.includes("tools: [\"read\""));
+    assert.ok(line, "找不到 tools 白名单");
+    assert.match(line, /"govio_check"/);
+  });
+
+  it("无工程时拒绝并提示", async () => {
+    const empty = buildGovioTools({
+      getProject: () => null,
+      getDrafts: () => ({}),
+      runCheck: () => { throw new Error("should not run"); },
+      pushProposal: () => undefined,
+    }).find((t) => t.name === "govio_check")!;
+    assert.match(await runTool(empty, {}), /当前没有打开的工程/);
+  });
+});

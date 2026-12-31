@@ -6,7 +6,7 @@
 > **2026-12-24 修订（D35–D38）**（详见 §0.3）：**N3-004 放弃不做**、**CV-009 允许空主题域不做**、**DQ 质量规则不作检查约束（覆盖另行统计，§16）** → **有效设计约束检查 = 80 条 · 9 组**（原登记一期 93 条 = 80 设计约束 + 11 DQ 另行统计 + 2 放弃）；清单登记口径仍 141 / 93 / 48（catalog 与 `checks.default.yaml` 保留登记，引擎不注册 DQ/N3-004/CV-009）。
 > 本版变更（v1.1）：二轮裁决 **D29–D34** —— **Star 档整组延后**（一期只做 3NF）、**规则集配置化**（`checks.yaml` 为码表单一真源，验收基线不再锁死条数）、试点划归二期、Trino 一期不出 `WITH`、**TDS 走「标准结构 + SQL 取数配置」中转**、DuckDB 自检进 CI。一期检查数 **121 → 93**、组数 **11 → 10**。
 > 上版变更（v1.0）：首轮裁决 **D23–D28** —— 不做 git fork、码号以清单为权威、duckdb/trino 走 emit-from-model、画布一期只读、Data Vault 整档延后、外部输入统一降级契约。
-> 取证沿用：`probes/dbml/`、`probes/dialects/`
+> 取证结论已固化在 `tests/contracts/` 与 `docs/dbml.md`（一次性探针已清理）
 
 ---
 
@@ -428,7 +428,7 @@ tests/contracts/golden/*          # 14 份快照（3 方言 DDL、逆向、diags
 scripts/verify-determinism.mjs    # A1 判据的一半：双跑字节比对
 scripts/check-docs.cjs            # verify:catalog：清单 141/93/48、码号一致、表格形状、引用可解析
 scripts/golden-update.mjs         # 跨平台重生成 golden（免 cross-env）
-scripts/probe-shapes.mjs          # 一次性实测脚本（golden 的推导依据，留档）
+（一次性探针脚本已清理；结论见 tests/contracts/）
 ```
 
 运行：`npm run verify`（全链）· `npm run verify:a6`（契约）· `npm run verify:determinism` · `npm run golden:update`
@@ -478,12 +478,11 @@ src/dsl/normalize-types.ts  # 类型归一 pass（R1）：模型层折小写 + E
 src/dsl/positions.ts        # PositionIndex（F7）：从 database 对象抽位置，供缺失型检查定位
 src/dsl/metadata.ts         # §4 键注册表（F2 字符串编码）+ 解码 + META- 校验 + 全模型扫描
 src/semantics/checks.ts     # 规则集加载器（D30）：两层配置、放宽必须留痕、未知码号报错、自定义规则
-src/semantics/checks.default.yaml  # 141 条码表（由 scripts/gen-checks.mjs 从清单生成）
+src/semantics/checks.default.yaml  # 141 条码表（由检查清单整理并维护）
 models/crm/                 # 单主题域样例（A6 与确定性 harness 输入）
 models/sample/              # **三主题域多文件样例**（M1 出口判据 + M2 夹具基座）
 tests/dsl/, tests/semantics/  # 76 条单元测试
 tsconfig.json / tsconfig.test.json  # src+scripts 最严（含 noUncheckedIndexedAccess）；tests 关该 flag
-scripts/gen-checks.mjs      # 清单 → yaml 生成器（带 141/93/48/12组/10组 自校验）
 scripts/verify-determinism.ts  # A1 判据的一半（已改为闭包感知，修掉单文件挂载崩溃）
 ```
 

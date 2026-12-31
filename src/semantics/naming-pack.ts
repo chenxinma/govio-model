@@ -142,7 +142,7 @@ export function fromDocument(doc: unknown, source: string): NamingPack {
     findings.push({ code, severity, path: source, line: 1, column: 1, message, source: "rule" });
 
   if (!isRecord(doc)) {
-    at("CFG-050", "error", `规范包 ${source} 顶层应是映射；已退回内置默认（相关 CM- 检查将降 unknown）`);
+    at("CFG-050", "error", `命名规范包 ${source} 顶层应是键值映射；已退回内置默认，依赖规范包的检查会先标为待确认`);
     return builtinPack(findings);
   }
 
@@ -269,7 +269,7 @@ export function loadNamingPack(path: string): NamingPack {
   } catch {
     return builtinPack([{
       code: "CFG-056", severity: "warn", path, line: 1, column: 1, source: "rule",
-      message: `规范包不存在或不可读：${path} —— 已退回内置默认（CM-003/004/007/009 将降 unknown，不误报）`,
+      message: `命名规范包不存在或不可读：${path} —— 已退回内置默认，依赖规范包的检查会先标为待确认，不误报`,
     }]);
   }
   let doc: unknown;
@@ -300,7 +300,7 @@ export function identifierProblem(name: string, pack: NamingPack): string | unde
   if (!pack.identifier.allow_space && /\s/.test(name)) return `含空格（"${name}"）`;
   if (!pack.identifier.allow_hyphen && name.includes("-")) return `含连字符（"${name}"）`;
   if (!pack.identifier.allow_non_ascii && /[^\x00-\x7F]/.test(name))
-    return `含非 ASCII 字符（"${name}"）；规范包 allow_non_ascii=false（各方言引号规则不同，一期从严）`;
+    return `含中文或其他非英文字符（"${name}"）；当前规范只允许英文标识符，中文含义请写到 definition 或 Note`;
   if (!pack.identifier.allow_leading_underscore && /^_/.test(name)) return `以下划线开头（"${name}"）`;
   if (pack.identifier.reserved_words.includes(name.toLowerCase()))
     return `"${name}" 是 SQL 保留字（PG/MySQL/Oracle 常用保留字清单）`;
@@ -327,18 +327,18 @@ export function expectedPrefix(kind: string | undefined, pack: NamingPack): stri
 /** CM-004：是否命中无意义名黑名单。返回命中原因，未命中 undefined */
 export function blacklistHit(name: string, pack: NamingPack): string | undefined {
   const lower = name.toLowerCase();
-  if (pack.blacklist.exact.includes(lower)) return `"${name}" 命中黑名单（临时/测试/无意义名）`;
+  if (pack.blacklist.exact.includes(lower)) return `"${name}" 命中企业禁用名清单（临时、测试或无意义名）。请换成业务名`;
   if (!pack.blacklist.pattern_whitelist.includes(lower)) {
     for (const re of pack.blacklist.patterns) {
       if (re.test(lower)) {
         // 排除常见合法缩写：全辅音但也可能是真实词（如 "sku" 已在白名单）
-        return `"${name}" 疑似拼音首字母缩写或无意义名（命中 ${re.source}）；若为合法缩写请加入 blacklist.pattern_whitelist`;
+        return `"${name}" 疑似拼音首字母缩写或无意义名（命中规则 ${re.source}）。若它确实是合法缩写，请在规范包 blacklist.pattern_whitelist 里加白`;
       }
     }
   }
   if (pack.blacklist.forbid_numeric_suffix && /\d+$/.test(lower) && !/^\d+$/.test(lower))
-    return `"${name}" 以数字结尾（疑似 table1/t_2 式序号命名）`;
-  if (/^\d+$/.test(lower)) return `"${name}" 是纯数字名`;
+    return `"${name}" 以数字结尾（像 table1、t_2 这类序号命名）。请改成有业务含义的名称`;
+  if (/^\d+$/.test(lower)) return `"${name}" 是纯数字名，请改成有业务含义的名称`;
   return undefined;
 }
 
@@ -402,28 +402,28 @@ export function precisionProblem(
   if (isDecimal) {
     if (!a) {
       return pack.types.require_decimal_precision
-        ? `${t} 未声明 precision（各方言默认精度不同，跨库迁移会静默变宽/变窄）`
+        ? `${t} 未声明 precision（应写成 decimal(总位数,小数位)，如 decimal(18,2)；不写会因各数据库默认精度不同而在迁移时变宽或变窄）`
         : undefined;
     }
     const parts = a.split(",").map((s) => s.trim());
     const precision = Number(parts[0]);
     const scale = parts.length > 1 ? Number(parts[1]) : 0;
-    if (!Number.isFinite(precision) || precision <= 0) return `${t} 的 precision 非法：${a}`;
+    if (!Number.isFinite(precision) || precision <= 0) return `${t} 的总位数非法：${a}（应写成 decimal(总位数,小数位)，如 decimal(18,2)）`;
     if (precision > pack.precision.max_decimal_precision)
-      return `${t} 的 precision ${precision} 超过上限 ${pack.precision.max_decimal_precision}`;
-    if (!Number.isFinite(scale) || scale < 0) return `${t} 的 scale 非法：${a}`;
-    if (scale > precision) return `${t} 的 scale(${scale}) 大于 precision(${precision})`;
+      return `${t} 的总位数 ${precision} 超过上限 ${pack.precision.max_decimal_precision}`;
+    if (!Number.isFinite(scale) || scale < 0) return `${t} 的小数位非法：${a}（应写成 decimal(总位数,小数位)）`;
+    if (scale > precision) return `${t} 的 scale(${scale}) 大于 precision(${precision})（小数位不能大于总位数，例如 decimal(18,2) 才是合法的）`;
     if (scale > pack.precision.max_decimal_scale)
-      return `${t} 的 scale ${scale} 超过上限 ${pack.precision.max_decimal_scale}`;
+      return `${t} 的小数位 ${scale} 超过上限 ${pack.precision.max_decimal_scale}`;
     return undefined;
   }
 
   if (isChar && a) {
     const len = Number(a.split(",")[0]);
-    if (!Number.isFinite(len)) return `${t} 的长度非法：${a}`;
-    if (len <= 0) return `${t} 的长度必须 > 0，实际 ${a}`;
+    if (!Number.isFinite(len)) return `${t} 的长度非法：${a}（应写成 varchar(64) 这类形式）`;
+    if (len <= 0) return `${t} 的长度必须大于 0，实际是 ${a}`;
     if (len > pack.precision.max_varchar_length)
-      return `${t}(${len}) 超过上限 ${pack.precision.max_varchar_length}（应改用 text/clob 并说明理由）`;
+      return `${t}(${len}) 超过上限 ${pack.precision.max_varchar_length}，建议改用 text/clob 并说明理由`;
   }
   return undefined;
 }

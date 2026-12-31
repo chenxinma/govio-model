@@ -9,6 +9,7 @@ import { dirtyPaths, manifestDirty, useStore } from "../store.ts";
 import { saveAllDirty } from "../save.ts";
 import { send } from "../ws.ts";
 import type { Severity } from "../../../src/dsl/types.ts";
+import { SEVERITY_HELP } from "../../../src/semantics/explain.ts";
 import { SEVERITY_LETTER } from "../severity.ts";
 
 const SEVERITIES: readonly Severity[] = ["error", "warn", "info", "unknown"];
@@ -235,7 +236,10 @@ export function TopBar() {
               key={sev}
               type="button"
               className={`topbar-count${active ? " topbar-count-active" : ""}`}
-              title={active ? `取消筛选 ${sev} findings` : `筛选 ${sev} findings`}
+              title={
+                `${SEVERITY_HELP[sev].label}（${sev}）：${SEVERITY_HELP[sev].hint}` +
+                (active ? "；点击取消筛选" : "；点击筛选")
+              }
               aria-pressed={active}
               onClick={() => toggleFindingsFilter(sev)}
             >

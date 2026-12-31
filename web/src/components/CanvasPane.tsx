@@ -24,8 +24,8 @@ import {
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CANVAS_VIEWS, TABLE_HANDLE_IDS, anchorOfTable, groupOf, refEdgeHandles, sortGroups, tableAtLine, viewLayout } from "../../../shared/canvas.ts";
-import { basename } from "../path.ts";
 import { SEVERITY_LETTER, worstSeverity } from "../severity.ts";
+import { FindingRow } from "./FindingRow.tsx";
 import { useStore } from "../store.ts";
 import { FIRST_TABLE_PROMPT, SAMPLE_PROMPTS } from "../prompts.ts";
 import type { TableJson } from "../../../src/dsl/parse.ts";
@@ -462,23 +462,13 @@ export function CanvasPane() {
             {shown.length > 0 ? (
               <div className="parse-error-list">
                 {shown.map((f, i) => (
-                  <button
+                  <FindingRow
                     key={`${f.path}:${f.line}:${f.column}:${f.code}:${i}`}
-                    type="button"
-                    className="parse-error-row"
-                    onClick={() =>
+                    finding={f}
+                    onLocate={() =>
                       requestLocate({ path: f.path, line: f.line, column: f.column })
                     }
-                  >
-                    <span className={`sev-badge sev-${f.severity}`}>
-                      {SEVERITY_LETTER[f.severity]}
-                    </span>
-                    <span className="finding-code">{f.code}</span>
-                    <span className="finding-message">{f.message}</span>
-                    <span className="finding-line t-caption">
-                      {basename(f.path)}:{f.line}:{f.column}
-                    </span>
-                  </button>
+                  />
                 ))}
               </div>
             ) : (
