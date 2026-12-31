@@ -8,7 +8,7 @@ import CodeMirror, { type ReactCodeMirrorRef } from "@uiw/react-codemirror";
 import { linter, setDiagnostics } from "@codemirror/lint";
 import { EditorView, keymap } from "@codemirror/view";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { basename, isProtectedDbmlFile } from "../path.ts";
+import { basename, isProtectedDbmlFile, sameDbmlPath } from "../path.ts";
 import { FindingRow } from "./FindingRow.tsx";
 import { useStore } from "../store.ts";
 import { send } from "../ws.ts";
@@ -213,9 +213,8 @@ export function DslPane() {
   };
 
   const isManifestFinding = (path: string): boolean =>
-    (manifest !== null && path === manifest.path) ||
-    path === "model.yaml" ||
-    path.endsWith("/model.yaml");
+    (manifest !== null && sameDbmlPath(path, manifest.path)) ||
+    basename(path).toLowerCase() === "model.yaml";
 
   return (
     <>
@@ -402,7 +401,8 @@ export function DslPane() {
             {visibleFindings.map((f, i) => {
               // 闭包外的 finding（model.yaml / 规范包 / 码表）定位不到 DBML 行：
               // model.yaml 可打开工程设置；其余无对应面板，保持禁用避免假可点态
-              const inClosure = files[f.path] !== undefined;
+              const hitKey = Object.keys(files).find((k) => k === f.path || sameDbmlPath(k, f.path));
+              const inClosure = hitKey !== undefined;
               const manifestFinding = !inClosure && isManifestFinding(f.path);
               return (
                 <FindingRow
@@ -417,8 +417,8 @@ export function DslPane() {
                         : `${basename(f.path)} 不在 DSL 闭包内，不可定位`
                   }
                   onLocate={() => {
-                    if (inClosure) {
-                      requestLocate({ path: f.path, line: f.line, column: f.column });
+                    if (hitKey !== undefined) {
+                      requestLocate({ path: hitKey, line: f.line, column: f.column });
                     } else if (manifestFinding) {
                       setSettingsOpen(true);
                     }

@@ -24,11 +24,18 @@ export interface DbmlFilepath {
   segments?: string[];
 }
 
-/** 把 DBML 的 `{root,segments}` 还原成工程相对路径（去掉挂载时加的 `/` 前缀） */
+/**
+ * 把 DBML 的 `{root,segments}` 还原成路径：
+ *   · 相对挂载（root `/`）→ 去掉挂载前缀，得到工程相对路径；
+ *   · Windows 盘符根（root `D:/`）→ 保留盘符，否则绝对路径入口的 findings 会和文件列表对不上。
+ */
 export function toRelativePath(filepath: DbmlFilepath | undefined, fallback = "<unknown>"): string {
   const segs = filepath?.segments;
   if (!Array.isArray(segs) || segs.length === 0) return fallback;
-  return segs.join("/");
+  const joined = segs.join("/");
+  const root = typeof filepath?.root === "string" ? filepath.root.replace(/\\/g, "/") : "";
+  if (/^[A-Za-z]:/.test(root)) return `${root.endsWith("/") ? root : `${root}/`}${joined}`;
+  return joined;
 }
 
 /** model JSON 里我们实际消费的最小形状（不重复声明 DBML 的完整结构） */

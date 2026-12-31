@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { loadProject } from "../../server/project.ts";
+import { loadProject, projectSources } from "../../server/project.ts";
 import { runCheck } from "../../server/check-bridge.ts";
 import { buildGovioTools } from "../../server/tools.ts";
 import type { WSProposal } from "../../shared/ws-protocol.ts";
@@ -38,6 +38,19 @@ describe("govio_check（只读评审工具）", () => {
     assert.equal(proposals.length, 0, "只读工具不得产生提案");
     assert.match(text, /校验结果：解析通过/);
     assert.match(text, /必须修 2/);
+  });
+
+  it("check 结果路径与 ready files / manifest 路径一致（Windows 绝对入口不出现不可点 finding）", () => {
+    const result = runCheck(project, {});
+    const fileKeys = new Set(projectSources(project).map((s) => s.path));
+    const dbmlPaths = result.findings.map((f) => f.path).filter((p) => p.endsWith(".dbml"));
+    assert.ok(dbmlPaths.length > 0, "样例应有 DBML findings");
+    for (const p of dbmlPaths) {
+      assert.ok(!p.includes("\\"), `finding 路径含反斜杠：${p}`);
+      assert.ok(fileKeys.has(p), `finding 路径 ${p} 不在 files keys 中：${[...fileKeys].join(", ")}`);
+    }
+    const manifestPaths = result.findings.map((f) => f.path).filter((p) => p.endsWith("model.yaml"));
+    for (const p of manifestPaths) assert.ok(!p.includes("\\"), `manifest finding 路径含反斜杠：${p}`);
   });
 
   it("返回白话标题、问题、为什么、怎么改与示例", async () => {

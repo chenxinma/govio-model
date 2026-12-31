@@ -9,6 +9,7 @@ import { compareFindings } from "../src/dsl/types.ts";
 import { checkProject, summarize } from "../src/semantics/engine.ts";
 import type { Needs } from "../src/semantics/checks.ts";
 import type { WSAnchors, WSCheckResult } from "../shared/ws-protocol.ts";
+import { manifestClientPath } from "./project.ts";
 import type { Project } from "./project.ts";
 
 /**
@@ -27,8 +28,18 @@ export function runCheck(project: Project, drafts: Record<string, string>): WSCh
     drafts,
   });
   // 注入 manifest 时内核跳过 loadManifest 的加载期 findings（契约：调用方呈报），
-  // 这里与 checkProject 结果合并并沿用同一全局排序纪律（severity → code → path → line → column）
-  const findings = [...project.manifestFindings, ...report.findings].sort(compareFindings);
+  // 这里与 checkProject 结果合并并沿用同一全局排序纪律（severity → code → path → line → column）。
+  // 路径统一成客户端形态：反斜杠转 POSIX；工程清单路径用相对路径（与 ready.manifest.path /
+  // 设置面板一致），否则 Windows 绝对入口下 findings 对不上 files / manifest。
+  const manifestClient = manifestClientPath(project.manifestPath);
+  const manifestAbs = project.manifestPath.replace(/\\/g, "/");
+  const toClientPath = (p: string): string => {
+    const posix = p.replace(/\\/g, "/");
+    return posix === manifestAbs ? manifestClient : posix;
+  };
+  const findings = [...project.manifestFindings, ...report.findings]
+    .map((f) => ({ ...f, path: toClientPath(f.path) }))
+    .sort(compareFindings);
 
   // 位置子集由 src 的 toAnchorSet 统一产出（verify:a5 断言的就是这份转换）
   const anchors: WSAnchors = report.parsed?.ok && report.parsed.database
