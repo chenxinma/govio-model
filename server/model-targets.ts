@@ -33,7 +33,7 @@ function sameFile(a: string, b: string): boolean {
   return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
-/** 当前 drafts 覆盖后的闭包 + 客户端新建文件；绝对路径只作身份，展示 key 保持原样。 */
+/** 当前 drafts 覆盖后的闭包 + 客户端新建文件；绝对路径只作身份，展示 key 保持工程相对。 */
 export function projectFiles(project: Project, drafts: Readonly<Record<string, string>>): ProjectFile[] {
   const out = new Map<string, ProjectFile>();
   const add = (file: string, text: string): void => {

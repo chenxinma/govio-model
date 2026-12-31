@@ -183,6 +183,10 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
     };
   };
 
+  /** 提案与校验的路径必须是客户端闭包 key（否则 Apply 报文件不在闭包内 / 校验读旧文本） */
+  const clientFile = (project: Project, file: string): string =>
+    canonicalFileKey(project, file, Object.keys(deps.getDrafts()));
+
   const baseText = (project: Project, file: string, abs: string): string => {
     for (const [key, text] of Object.entries(deps.getDrafts())) {
       const keyAbs = resolveInProject(project, key);
@@ -353,7 +357,7 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
           const keyAbs = resolveInProject(project, key);
           if (keyAbs && resolve(keyAbs) === resolve(update.target.abs)) delete checkDrafts[key];
         }
-        checkDrafts[update.target.file] = update.newText;
+        checkDrafts[clientFile(project, update.target.file)] = update.newText;
       }
       const { result, proposalFindings } = validateDrafts(deps, checkDrafts);
       for (const update of updates) {
@@ -361,7 +365,7 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
           id: randomUUID(),
           tool: "govio_upsert_table",
           op: update.op,
-          path: update.target.file,
+          path: clientFile(project, update.target.file),
           baseHash: sha256(update.base),
           baseText: update.base,
           newText: update.newText,
@@ -399,7 +403,7 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
       const resolved = resolveTableTarget(project, deps.getDrafts(), params.table, params.file, false);
       if (!resolved.ok) return textResult(resolved.error);
       const targetFile = resolved.target;
-      const file = targetFile.file;
+      const file = clientFile(project, targetFile.file);
       const def = META_KEY_BY_NAME.get(params.key);
       if (!def) {
         const known = [...META_KEY_BY_NAME.keys()].slice(0, 40).join(", ");
@@ -473,7 +477,7 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
       const resolved = resolveTableTarget(project, deps.getDrafts(), params.table, params.file, false);
       if (!resolved.ok) return textResult(resolved.error);
       const targetFile = resolved.target;
-      const file = targetFile.file;
+      const file = clientFile(project, targetFile.file);
       let base: string;
       try {
         base = baseText(project, file, targetFile.abs);

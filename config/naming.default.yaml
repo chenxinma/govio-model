@@ -146,6 +146,7 @@ types:
   # 允许的类型名（小写、不含参数）。空列表 = 不检查
   allowed:
     # 整数
+    - bit
     - smallint
     - int
     - integer
@@ -153,6 +154,7 @@ types:
     - tinyint
     - serial
     - bigserial
+    - uhugeint
     # 精确数值
     - numeric
     - decimal

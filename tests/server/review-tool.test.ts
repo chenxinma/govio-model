@@ -1,7 +1,7 @@
 /** govio_check：只读评审工具（先拿真实 findings，再白话解释） */
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadProject, projectSources } from "../../server/project.ts";
@@ -20,6 +20,38 @@ async function runTool(tool: AnyTool, params: Record<string, unknown>): Promise<
   )("call-1", params);
   return res.content.map((p) => p.text ?? "").join("\n");
 }
+
+describe("dev 绝对入口路径：提案 path 与客户端闭包 key 一致", () => {
+  it("upsert 新表 / set_metadata / remove_table 的 proposal.path 都能在 ready.files 找到", async () => {
+    const base = loadProject(join(ROOT, "models/sample"));
+    const absEntry = resolve(ROOT, "models/sample/main.dbml").split("\\").join("/");
+    const devProject = {
+      ...base,
+      entry: absEntry,
+      manifest: { ...base.manifest, inputs: { ...base.manifest.inputs, entry: absEntry } },
+    };
+    const keys = new Set(projectSources(devProject).map((s) => s.path));
+    const proposals: WSProposal[] = [];
+    const drafts: Record<string, string> = {};
+    const tools = buildGovioTools({
+      getProject: () => devProject,
+      getDrafts: () => drafts,
+      runCheck: (d) => runCheck(devProject, d),
+      pushProposal: (p) => proposals.push(p),
+    });
+    const tool = (name: string) => tools.find((t) => t.name === name)!;
+
+    await runTool(tool("govio_upsert_table"), {
+      file: "models/sample/crm.dbml",
+      table: { name: "audit_demo", fields: [{ name: "id", type: "bigint", pk: true, definition: "主键" }], metadata: { definition: "演示表" } },
+    });
+    await runTool(tool("govio_set_metadata"), { target: "table", table: "customer", key: "definition", value: "客户" });
+    await runTool(tool("govio_remove_table"), { table: "product_category" });
+
+    assert.ok(proposals.length >= 3, `应生成 3 个提案，实际 ${proposals.length}`);
+    for (const p of proposals) assert.ok(keys.has(p.path), `proposal.path=${p.path} 不在客户端闭包 keys 中`);
+  });
+});
 
 describe("govio_check（只读评审工具）", () => {
   const project = loadProject(join(ROOT, "models/sample"));
