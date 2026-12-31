@@ -77,8 +77,10 @@ const LIST: readonly RuleHelp[] = [
     "给表和每一列补 definition（业务含义）；也可用 Note 写补充说明。",
     'Table customer [definition: "客户主数据"] {\n  id bigint [pk, definition: "客户代理主键"]\n}'),
   h("CM-007", "命名规范", "用了规范不允许的类型",
-    "类型不在企业允许清单，或金额用了浮点、码值用了 text、变长字符没写长度——会带来精度丢失或无法约束取值。",
-    "按规范包换类型：金额用 decimal(18,2)，码值/状态用 varchar(n)，变长字符补长度。",
+    "类型不在企业允许清单，或金额用了浮点、码值用了 text、变长字符没写长度——会带来精度丢失或无法约束取值。" +
+    "（目标方言只有 DuckDB 时不要求写长度：DuckDB 的字符类型不保存长度。）",
+    "按规范包换类型：金额用 decimal(18,2)，码值/状态用 varchar(n)，变长字符补长度；" +
+    "如果目标方言只有 DuckDB，可保留不带长度的 varchar。",
     'amount decimal(18,2)   // 不要用 float/double\nstatus varchar(20)     // 不要用 text\nname   varchar(100)    // 不要只写 varchar'),
   h("CM-008", "命名规范", "精度或长度不合理",
     "decimal 没写精度、小数位大于总位数、varchar 长度是 0 或超过 4000，会产生跨库差异或直接建表失败。",

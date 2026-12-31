@@ -368,17 +368,22 @@ export function typeAllowed(typeName: string, pack: NamingPack): boolean | undef
   return pack.types.allowed.includes(baseType(typeName)); // F9：必须先剔参数
 }
 
-/** CM-007：禁用组合（金额用浮点、码值用 text、变长字符无长度） */
+/**
+ * CM-007：禁用组合（金额用浮点、码值用 text、变长字符无长度）。
+ * `allowNoLength` = 目标方言不需要长度（如仅 DuckDB：字符类型不保存长度），跳过「必须写长度」规则。
+ */
 export function forbiddenUsage(
   typeName: string,
   fieldName: string,
   hasLength: boolean,
-  pack: NamingPack
+  pack: NamingPack,
+  opts: { allowNoLength?: boolean } = {}
 ): string | undefined {
   const t = baseType(typeName); // F9：剔参数后再比对禁用类型
   for (const rule of pack.types.forbidden_usage) {
     if (!rule.type.includes(t)) continue;
     if (rule.when_no_length === true) {
+      if (opts.allowNoLength === true) continue;
       if (!hasLength) return rule.message;
       continue;
     }

@@ -257,9 +257,12 @@ const CM007: RuleDefinition = {
       results.push(violation(
         `${ctx.table.name}.${ctx.field.name} 的类型 "${ctx.typeName}" 不在企业允许的类型清单里（规范包 types.allowed）`, at));
 
-    // 禁用组合：金额用浮点、码值用 text、变长字符无长度
+    // 禁用组合：金额用浮点、码值用 text、变长字符无长度。
+    // DuckDB 的字符类型不保存长度（逆向产物一律 varchar 无长度）；目标方言只有 duckdb 时豁免长度要求。
+    const targets = ctx.manifest.targets ?? [];
+    const allowNoLength = targets.length > 0 && targets.every((t) => t === "duckdb");
     const hasLength = (ctx.typeArgs ?? "").trim().length > 0;
-    const bad = forbiddenUsage(ctx.typeName, ctx.field.name, hasLength, pack);
+    const bad = forbiddenUsage(ctx.typeName, ctx.field.name, hasLength, pack, { allowNoLength });
     if (bad) results.push(violation(`${ctx.table.name}.${ctx.field.name}：${bad}`, at));
 
     return violations(results);
