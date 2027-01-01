@@ -1,6 +1,6 @@
 {
   "name": "govio-model",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "数据建模的治理合约层：DBML v2 + 语义/治理 metadata 为真源，产出可校验的设计说明书与多方言 DDL",
   "keywords": [
     "data-governance",
@@ -10,6 +10,14 @@
     "ddl",
     "lint"
   ],
+  "homepage": "https://github.com/chenxinma/govio-model#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chenxinma/govio-model.git"
+  },
+  "bugs": {
+    "url": "https://github.com/chenxinma/govio-model/issues"
+  },
   "author": "chenxin.ma <chenxin.ma@qq.com>",
   "license": "MIT",
   "type": "module",
