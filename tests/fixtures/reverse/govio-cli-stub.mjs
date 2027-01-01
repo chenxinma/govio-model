@@ -28,8 +28,10 @@ const dataPath = process.env.GOVIO_CLI_STUB_DATA ?? join(HERE, "data", "shop.jso
  * 已加载的 DataFrame。真实 CLI 的 ObserveStore **跨进程持久**（实测：load 与 info 是两次
  * 独立调用，info 仍能读到），所以 stub 也落盘到一个 store 文件（缺省放 tmpdir，可按
  * `GOVIO_CLI_STUB_STORE` 覆盖）。
+ * 默认文件名带父进程 PID：同一测试/服务进程派生的 stub 调用共享 store，而并行测试文件
+ * 或并发 CI 进程不会互相覆盖（曾导致 `schema 不存在 → CFG-073` 偶发变成 CFG-072）。
  */
-const storeFile = process.env.GOVIO_CLI_STUB_STORE ?? join(tmpdir(), `govio-cli-stub-${basename(dataPath)}.store.json`);
+const storeFile = process.env.GOVIO_CLI_STUB_STORE ?? join(tmpdir(), `govio-cli-stub-${basename(dataPath)}-${process.ppid}.store.json`);
 const store = new Map(Object.entries(readStore()));
 function readStore() {
   try {
