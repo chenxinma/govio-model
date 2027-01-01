@@ -2,7 +2,7 @@
  * 规则集加载器（D30：规则配置化 / D24：码号以清单为唯一权威）。
  *
  * 两层配置：
- *   1. 产品默认 `src/semantics/checks.default.yaml` —— 由 scripts/gen-checks.mjs 从检查清单生成，
+ *   1. 产品默认 `src/semantics/checks.default.yaml` —— 从检查清单整理并维护，
  *      登记全部 141 条（含 phase 2 的延后条目），随版本发布。
  *   2. 工程覆盖 `<模型工程>/checks.yaml` —— 企业可覆盖 severity/enabled/params，或追加自定义规则。
  *
@@ -220,7 +220,7 @@ export function applyOverrides(
     const code = str(o.code);
     const target = outByCode.get(code);
     if (!target) {
-      findings.push(finding("CFG-013", "error", path, line, `覆盖了未知码号 ${JSON.stringify(code)}（码号权威在检查清单，D24）；自定义规则请写在 custom 段`));
+      findings.push(finding("CFG-013", "error", path, line, `覆盖了未知码号 ${JSON.stringify(code)}（码号只能在默认规则表里）；自定义规则请写在 custom 段`));
       return;
     }
     const changed: string[] = [];
@@ -261,7 +261,7 @@ export function applyOverrides(
     const approver = str(o.approved_by);
     if (loosened && (!reason || !approver)) {
       findings.push(finding("CFG-015", "error", path, line,
-        `${code} 放宽了门槛（${changed.join("；")}）但缺 reason / approved_by —— 门槛不得被悄悄放宽（D30/R13）`));
+        `${code} 放宽了规则（${changed.join("；")}）但缺 reason / approved_by。请补上放宽原因和批准人，否则不能放宽`));
       // 拒绝应用该放宽：回滚到默认
       const d = outByCode.get(code)!;
       const orig = byCode.get(code)!;

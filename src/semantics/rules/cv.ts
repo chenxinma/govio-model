@@ -20,8 +20,8 @@ const CV004: RuleDefinition = {
     if (metaStr(ctx.table.metadata, "business_process") !== undefined) return ok();
     if (kindOf(ctx.table) === "code") return ok(); // 码表是通用构件，天然无单条需求来源
     return violation(
-      `表 "${ctx.table.name}" 既无需求来源（requirement_refs）也不归属业务过程，且未声名为通用码表 —— ` +
-      `孤儿元素无法回答"为什么要建这张表"，需求追溯率因此失真`,
+      `表 "${ctx.table.name}" 既没有需求来源（requirement_refs），也不属于任何业务过程，且不是码表。` +
+      `请补 business_process 或 requirement_refs；通用码表请声明 kind: "code"`,
       tableAt(ctx, ctx.table.name)
     );
   },

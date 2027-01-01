@@ -31,3 +31,19 @@ test("applyDslOp：删除不存在的表返回错误而不是改写文本", () =
   const r = applyDslOp("Table a {\n  id int\n}\n", { kind: "remove_table", table: "missing" });
   assert.equal(r.ok, false);
 });
+
+test("applyDslOp：复合 Ref 与直接 use 可在当前 buffer 上重放", () => {
+  const op: DslOp = {
+    kind: "upsert_refs",
+    uses: ["./header.dbml"],
+    refs: [{
+      from: { table: "detail", fields: ["bill_period", "comp_no"] },
+      to: { table: "header", fields: ["bill_period", "comp_no"] },
+      relation: ">",
+    }],
+  };
+  const r = applyDslOp("Table detail {\n  bill_period varchar\n  comp_no varchar\n}\n", op);
+  assert.ok(r.ok);
+  assert.match(r.text, /^use \* from '\.\/header\.dbml'/);
+  assert.match(r.text, /Ref: detail\.\(bill_period, comp_no\) > header\.\(bill_period, comp_no\)/);
+});

@@ -17,13 +17,18 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { META_KEY_BY_NAME, validateMetadata } from "../src/dsl/metadata.ts";
 import {
-  applyDslOp, findTableBlock, renderTableBlock,
+  applyDslOp, renderRefLine, renderTableBlock,
   type DslOp, type RefSpec, type TableSpec,
 } from "../src/dsl/render.ts";
-import { resolveInProject, projectSources, REPO_ROOT } from "./project.ts";
+import {
+  planRefFileGroups, resolveTableTarget,
+  type ProjectFile, type RefFileGroup,
+} from "./model-targets.ts";
+import { normalizeSourcePath } from "../src/dsl/parse.ts";
+import { projectClientPath, resolveInProject, projectDirPrefix } from "./project.ts";
 import type { Project } from "./project.ts";
-import { relative } from "node:path";
 import { runnerFromEnv } from "../src/reverse/cli.ts";
+import { SEVERITY_HELP, ruleHelp } from "../src/semantics/explain.ts";
 import type { CliRunner } from "../src/reverse/cli.ts";
 import { reverseSource } from "../src/reverse/pipeline.ts";
 import type { WSProposal } from "../shared/ws-protocol.ts";
@@ -36,6 +41,12 @@ export interface ToolDeps {
   getDrafts(): Record<string, string>;
   runCheck(drafts: Record<string, string>): WSCheckResult;
   pushProposal(proposal: WSProposal): void;
+  /**
+   * 轮内同表一次：同一轮（一次 prompt → agent_end）里，同一张表只允许一次修改提案。
+   * 返回 false = 本轮该表已提过修改，调用方拒绝并让模型把改动合并成一次。
+   * 缺省（未注入）= 不限制（单测/旧接线兼容）。
+   */
+  claimTableChange?(file: string, table: string): boolean;
   /**
    * 逆向用的 govio-cli 通道（M6）。缺省 = 按环境变量构造：
    * `GOVIO_CLI_STUB_SCRIPT`（CI，不连库）或 `GOVIO_CLI`（默认 govio-cli）。
@@ -69,12 +80,27 @@ const TableSchema = Type.Object({
   note: Type.Optional(Type.String({ description: "表级 Note" })),
 });
 
+const RefEndpointSchema = Type.Union([
+  Type.Object({
+    table: Type.String({ minLength: 1, description: "表名；已有 schema 限定表可写带引号的完整标识符" }),
+    field: Type.String({ minLength: 1, description: "单列名" }),
+  }),
+  Type.Object({
+    table: Type.String({ minLength: 1, description: "表名；已有 schema 限定表可写带引号的完整标识符" }),
+    fields: Type.Array(Type.String({ minLength: 1 }), {
+      minItems: 1,
+      description: "复合关系的多列列表，按 DBML 括号内的书写顺序",
+    }),
+  }),
+]);
+
 const RefSchema = Type.Object({
-  from: Type.Object({ table: Type.String(), field: Type.String() }),
-  to: Type.Object({ table: Type.String(), field: Type.String() }),
+  from: RefEndpointSchema,
+  to: RefEndpointSchema,
   relation: Type.Optional(Type.Union([
     Type.Literal("-"), Type.Literal("<"), Type.Literal(">"), Type.Literal("<>"),
   ], { description: "DBML 关系符，缺省 <（左一右多）" })),
+  file: Type.Optional(Type.String({ description: "Ref 所在文件；省略时按 FK 所属端点自动定位" })),
 });
 
 const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
@@ -84,12 +110,12 @@ function textResult(text: string) {
   return { content: [{ type: "text" as const, text }], details: undefined };
 }
 
-/** 提案文本过同一条 parse→规则链；返回校验结果 + 回喂给 Agent 的 findings 摘要 */
-function validateAndCollect(deps: ToolDeps, file: string, newText: string): {
+/** 一组同轮、跨文件的变更合并校验，避免新表/导入在另一个文件里却不可见。 */
+function validateDrafts(deps: ToolDeps, drafts: Record<string, string>): {
   result: WSCheckResult;
-  proposalFindings: WSProposal["findings"]; 
+  proposalFindings: WSProposal["findings"];
 } {
-  const result = deps.runCheck({ ...deps.getDrafts(), [file]: newText });
+  const result = deps.runCheck(drafts);
   const proposalFindings = result.findings
     .filter((f) => f.severity === "error" || f.severity === "warn")
     .slice(0, 10)
@@ -97,51 +123,138 @@ function validateAndCollect(deps: ToolDeps, file: string, newText: string): {
   return { result, proposalFindings };
 }
 
+/** 提案文本过同一条 parse→规则链；返回校验结果 + 回喂给 Agent 的 findings 摘要 */
+function validateAndCollect(deps: ToolDeps, file: string, newText: string): {
+  result: WSCheckResult;
+  proposalFindings: WSProposal["findings"];
+} {
+  return validateDrafts(deps, { ...deps.getDrafts(), [file]: newText });
+}
+
 function findingsBlock(proposalFindings: WSProposal["findings"], ok: boolean): string {
   const lines: string[] = [];
   if (!ok) lines.push("parse 失败（提案文本有语法错，先修再重提）");
   if (proposalFindings.length === 0) lines.push("校验：无 error/warn findings");
   else {
-    lines.push("校验 findings（用户 Apply 前可见；error 会阻塞定稿）：");
-    for (const f of proposalFindings) lines.push(`  ${f.severity.toUpperCase()} ${f.code}${f.line !== undefined ? `:${f.line}` : ""} ${f.message}`);
+    lines.push("校验 findings（用户 Apply 前可见；必须修的问题会阻塞定稿）：");
+    for (const f of proposalFindings) {
+      const help = ruleHelp(f.code);
+      const sev = SEVERITY_HELP[f.severity as keyof typeof SEVERITY_HELP];
+      lines.push(
+        `  [${sev?.label ?? f.severity}] ${f.code} ${help.title}${f.line !== undefined ? `:${f.line}` : ""} ${f.message}`,
+        `    怎么改：${help.fix}`
+      );
+    }
   }
   return lines.join("\n");
 }
 
-/**
- * 工具入参的 file → 客户端闭包里的规范 key（与 ready.files / drafts 同形）。
- * dev 形态下 cwd=web/ 时闭包 key 可能是绝对路径，而 agent 常按工具描述传仓库相对路径；
- * 两者 resolve 到同一绝对路径时必须归一到闭包 key，否则 proposal.path 在客户端
- * files map 里查不到，Apply 永远报 stale。
- */
-export function canonicalFileKey(project: Project, file: string, draftKeys: string[]): string {
-  const abs = resolveInProject(project, file);
-  if (!abs) return file.split("\\").join("/");
-  const target = resolve(abs);
-  const keys = [...projectSources(project).map((s) => s.path), ...draftKeys];
-  for (const key of keys) {
-    const kAbs = resolveInProject(project, key);
-    if (kAbs && resolve(kAbs) === target) return key;
-  }
-  return file.split("\\").join("/");
+/** 工具入参（包括绝对路径）→ 统一的工程相对文件键；越界路径只做文本归一，仍由写盘守卫拒绝。 */
+export function canonicalFileKey(project: Project, file: string, _draftKeys: readonly string[] = []): string {
+  return projectClientPath(project, file) ?? normalizeSourcePath(file);
 }
 
 export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
-  const baseText = (file: string, abs: string): string => {
-    const draft = deps.getDrafts()[file];
-    if (draft !== undefined) return draft;
+  /**
+   * 轮内同表一次（同一轮 = 一次 prompt → agent_end）：占坑成功才允许出提案。
+   * 占坑放在 op 已成功应用之后 —— 参数写错/表不存在这类失败不烧掉本轮唯一的那次机会。
+   */
+  const claimTable = (file: string, table: string):
+    | { ok: true }
+    | { ok: false; message: string } => {
+    if (!deps.claimTableChange || deps.claimTableChange(file, table)) return { ok: true };
+    return {
+      ok: false,
+      message:
+        `本轮已对表 ${table} 提过一次修改，拒绝再次提案：请把该表的全部改动合并成一次调用` +
+        `（一轮内同一张表只改一次，避免多个提案在同一基底上互相覆盖）。`,
+    };
+  };
+
+  /** 提案与校验的路径必须是客户端闭包 key（否则 Apply 报文件不在闭包内 / 校验读旧文本） */
+  const clientFile = (project: Project, file: string): string =>
+    canonicalFileKey(project, file, Object.keys(deps.getDrafts()));
+
+  const baseText = (project: Project, file: string, abs: string): string => {
+    for (const [key, text] of Object.entries(deps.getDrafts())) {
+      const keyAbs = resolveInProject(project, key);
+      if (keyAbs && resolve(keyAbs) === resolve(abs)) return text;
+    }
     return readFileSync(abs, "utf8");
   };
 
-  /** 入参 file → 客户端闭包规范 key（与 ready.files / drafts 同形，避免 proposal.path 查不到） */
-  const canonicalFile = (project: Project, raw: string): { file: string; abs: string } | null => {
-    const abs = resolveInProject(project, raw);
-    if (!abs) return null;
-    return {
-      file: canonicalFileKey(project, raw, Object.keys(deps.getDrafts())),
-      abs: resolve(abs),
-    };
-  };
+  interface PlannedUpdate {
+    target: ProjectFile;
+    base: string;
+    newText: string;
+    change: DslOp;
+    block: string;
+    summary: string;
+    op: "create" | "update" | "delete";
+  }
+
+  /** 只读评审：把当前 draft 的真实检查结果 + 白话解释返回给 Agent（不写盘、不产生提案） */
+  const checkTool = defineTool({
+    name: "govio_check",
+    label: "Govio Check",
+    description:
+      "只读运行当前工程的检查链（解析 → 规则），返回当前 draft 的问题清单、白话原因与修改示例。" +
+      "评审/解释模型前先调用本工具，不要凭空判断；不写盘、不产生提案。",
+    promptGuidelines: [
+      "用户要求评审/检查模型时先用 govio_check 拿真实结果，再按「必须修 / 建议修 / 待确认」分组回答",
+      "每条问题给出位置、白话原因、怎么改和可复制的 DBML 示例；不要引用内部决策代号",
+    ],
+    parameters: Type.Object({
+      severity: Type.Optional(
+        Type.Union(
+          ["error", "warn", "info", "unknown"].map((s) => Type.Literal(s)) as [
+            ReturnType<typeof Type.Literal<"error">>,
+            ReturnType<typeof Type.Literal<"warn">>,
+            ReturnType<typeof Type.Literal<"info">>,
+            ReturnType<typeof Type.Literal<"unknown">>,
+          ],
+          { description: "只看某一级别（省略 = 全部）" }
+        )
+      ),
+      limit: Type.Optional(Type.Number({ description: "最多返回多少条（默认 20，最大 100）" })),
+    }),
+    execute: async (_toolCallId, params) => {
+      const project = deps.getProject();
+      if (!project) return textResult(NO_PROJECT);
+      const result = deps.runCheck(deps.getDrafts());
+      const all = result.findings;
+      const filtered = params.severity ? all.filter((f) => f.severity === params.severity) : all;
+      const limit = Math.min(Math.max(Math.round(params.limit ?? 20), 1), 100);
+      const s = result.summary;
+      const lines: string[] = [
+        `校验结果：${result.ok ? "解析通过" : "解析失败（请先修语法）"}｜` +
+          `必须修 ${s.error ?? 0} · 建议修 ${s.warn ?? 0} · 提示 ${s.info ?? 0} · 待确认 ${s.unknown ?? 0}`,
+      ];
+      if (project.manifest.targets === undefined || project.manifest.targets.length === 0) {
+        // 仅提醒 Agent 缺口，不替用户修改配置
+        lines.push("提示：model.yaml 未声明 targets（目标方言），方言相关检查标为待确认。");
+      }
+      if (filtered.length === 0) {
+        lines.push(params.severity ? `没有 ${params.severity} 级别的问题。` : "没有发现问题。");
+      } else {
+        lines.push(`问题清单（按严重度排序，显示 ${Math.min(filtered.length, limit)} / ${filtered.length} 条）：`);
+        for (const f of filtered.slice(0, limit)) {
+          const help = ruleHelp(f.code);
+          const sev = SEVERITY_HELP[f.severity];
+          lines.push(
+            `[${sev.label}] ${help.title}（${f.code}）${f.path}:${f.line}`,
+            `  问题：${f.message}`,
+            `  为什么：${help.why}`,
+            `  怎么改：${help.fix}`,
+            ...(help.example !== undefined ? [`  示例：\n${help.example.split("\n").map((l) => `    ${l}`).join("\n")}`] : [])
+          );
+        }
+        if (filtered.length > limit)
+          lines.push(`还有 ${filtered.length - limit} 条未列出（可用 severity 过滤或调大 limit）。`);
+      }
+      return textResult(lines.join("\n"));
+    },
+  });
 
   const upsertTable = defineTool({
     name: "govio_upsert_table",
@@ -150,52 +263,108 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
       "创建或替换模型工程里的一张表（渲染为规范 DBML 块后 upsert 进目标文件）。" +
       "**只产出提案等用户确认，不写盘**。提案文本当场过 parse→规则链校验，error/warn findings 随结果回给你——有违规就改参数重试。" +
       "metadata 键必须来自 §4 注册表；拿不到的键省略，不得猜测。" +
-      "字段顺序 = 你的意图，渲染器不重排；metadata 键序由渲染器确定化。",
+      "字段顺序 = 你的意图，渲染器不重排；metadata 键序由渲染器确定化。" +
+      "已有表自动定位到实际定义文件；新表缺省写 manifest entry，显式 file 优先。",
     promptGuidelines: [
       "改模型一律用 govio_* 工具，不要直接用 edit/write/bash 改 .dbml 文件（draft 模型：用户 Save 是唯一写盘路径）",
       "工具返回的校验 findings 里有 error 时，先修参数再重提提案",
+      "复合关系的左右端点都用 fields 数组，例如 {table:'bill_revenue_detail',fields:['bill_period','comp_no']}；单列仍可用 field",
+      "Ref 按 FK 所属端点写入其定义文件：> 取左端，< 与 - 取右端；跨文件关系拆成对应文件的提案并补直接 use",
     ],
     parameters: Type.Object({
-      file: Type.Optional(Type.String({ description: "目标文件（工程相对路径，如 models/sample/crm.dbml）；缺省 = manifest entry" })),
+      file: Type.Optional(Type.String({ description: "新建表的目标文件；修改已有表可省略，工具会自动定位真实定义文件" })),
       table: TableSchema,
-      refs: Type.Optional(Type.Array(RefSchema, { description: "随表一起 upsert 的 Ref 行（已存在同形则跳过）" })),
+      refs: Type.Optional(Type.Array(RefSchema, { description: "随表一起 upsert 的 Ref；支持单列 field 和复合多列 fields" })),
     }),
     execute: async (_toolCallId, params) => {
       const project = deps.getProject();
       if (!project) return textResult(NO_PROJECT);
-      const target = canonicalFile(project, params.file ?? project.entry);
-      if (!target) return textResult(`目标文件越出工程目录，拒绝：${params.file ?? project.entry}`);
-      const file = target.file;
-      let base: string;
-      try {
-        base = baseText(file, target.abs);
-      } catch (e) {
-        return textResult(`目标文件读不到：${file}（${e instanceof Error ? e.message : String(e)}）`);
-      }
+      const drafts = deps.getDrafts();
+      const resolved = resolveTableTarget(project, drafts, params.table.name, params.file, true);
+      if (!resolved.ok) return textResult(resolved.error);
       const spec = params.table as TableSpec;
       const refs = (params.refs ?? []) as RefSpec[];
-      const change: DslOp = { kind: "upsert_table", table: spec, ...(refs.length > 0 ? { refs } : {}) };
-      const applied = applyDslOp(base, change);
+      let refGroups: RefFileGroup[];
+      try {
+        refGroups = planRefFileGroups(project, drafts, spec, resolved.target, resolved.location, refs);
+      } catch (e) {
+        return textResult(e instanceof Error ? e.message : String(e));
+      }
+      const tableKey = resolve(resolved.target.abs);
+      const sameGroup = refGroups.find((g) => resolve(g.target.abs) === tableKey);
+      const otherGroups = refGroups.filter((g) => resolve(g.target.abs) !== tableKey);
+      const updates: PlannedUpdate[] = [];
+      const created = resolved.location === undefined;
+      const tableChange: DslOp = {
+        kind: "upsert_table",
+        table: spec,
+        ...(sameGroup && sameGroup.refs.length > 0 ? { refs: sameGroup.refs } : {}),
+        ...(sameGroup && sameGroup.uses.length > 0 ? { uses: sameGroup.uses } : {}),
+      };
+      const applied = applyDslOp(resolved.target.text, tableChange);
       if (!applied.ok) return textResult(applied.error);
-      const text = applied.text;
-
-      const { result, proposalFindings } = validateAndCollect(deps, file, text);
-      const created = findTableBlock(base, spec.name) === null;
-      deps.pushProposal({
-        id: randomUUID(),
-        tool: "govio_upsert_table",
+      updates.push({
+        target: resolved.target,
+        base: resolved.target.text,
+        newText: applied.text,
+        change: tableChange,
+        block: [
+          ...(sameGroup?.uses ?? []).map((use) => `use * from '${use}'`),
+          renderTableBlock(spec, resolved.location?.header),
+          ...(sameGroup?.refs ?? []).map(renderRefLine),
+        ].join("\n"),
         op: created ? "create" : "update",
-        path: file,
-        baseHash: sha256(base),
-        baseText: base,
-        newText: text,
-        change,
-        block: renderTableBlock(spec),
-        findings: proposalFindings,
-        summary: `${created ? "新建" : "替换"}表 ${spec.name}（${spec.fields.length} 字段）→ ${file}${result.ok ? "" : " · parse 失败"}`,
+        summary: `${created ? "新建" : "替换"}表 ${spec.name}（${spec.fields.length} 字段）→ ${resolved.target.file}`,
       });
+      for (const group of otherGroups) {
+        const change: DslOp = {
+          kind: "upsert_refs",
+          refs: group.refs,
+          ...(group.uses.length > 0 ? { uses: group.uses } : {}),
+        };
+        const refApplied = applyDslOp(group.target.text, change);
+        if (!refApplied.ok) return textResult(refApplied.error);
+        updates.push({
+          target: group.target,
+          base: group.target.text,
+          newText: refApplied.text,
+          change,
+          block: [
+            ...group.uses.map((use) => `use * from '${use}'`),
+            ...group.refs.map(renderRefLine),
+          ].join("\n"),
+          op: "update",
+          summary: `写入 ${group.refs.length} 条关系 → ${group.target.file}`,
+        });
+      }
+      const claimed = claimTable(resolved.target.file, spec.name);
+      if (!claimed.ok) return textResult(claimed.message);
+      const checkDrafts: Record<string, string> = { ...drafts };
+      for (const update of updates) {
+        for (const key of Object.keys(checkDrafts)) {
+          const keyAbs = resolveInProject(project, key);
+          if (keyAbs && resolve(keyAbs) === resolve(update.target.abs)) delete checkDrafts[key];
+        }
+        checkDrafts[clientFile(project, update.target.file)] = update.newText;
+      }
+      const { result, proposalFindings } = validateDrafts(deps, checkDrafts);
+      for (const update of updates) {
+        deps.pushProposal({
+          id: randomUUID(),
+          tool: "govio_upsert_table",
+          op: update.op,
+          path: clientFile(project, update.target.file),
+          baseHash: sha256(update.base),
+          baseText: update.base,
+          newText: update.newText,
+          change: update.change,
+          block: update.block,
+          findings: proposalFindings,
+          summary: `${update.summary}${result.ok ? "" : " · parse 失败"}`,
+        });
+      }
       return textResult([
-        `提案已生成（等用户 Apply，未写盘）：${created ? "新建" : "替换"}表 ${spec.name}（${spec.fields.length} 字段）→ ${file}`,
+        `提案已生成（等用户 Apply，未写盘）：${updates.map((u) => u.summary).join("；")}`,
         findingsBlock(proposalFindings, result.ok),
       ].join("\n"));
     },
@@ -209,7 +378,7 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
       "**只产出提案等用户确认，不写盘**；提案当场过 parse→规则链校验。" +
       "未知键拒绝并列出可用键；值类型不符拒绝（validateMetadata 同一条校验）。",
     parameters: Type.Object({
-      file: Type.Optional(Type.String({ description: "目标文件（工程相对路径）；缺省 = manifest entry" })),
+      file: Type.Optional(Type.String({ description: "目标文件；省略时按表名自动定位其实际定义文件" })),
       target: Type.Union([Type.Literal("table"), Type.Literal("field")], { description: "写表级还是字段级" }),
       table: Type.String({ description: "表名" }),
       field: Type.Optional(Type.String({ description: "字段名（target=field 时必填）" })),
@@ -219,9 +388,10 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
     execute: async (_toolCallId, params) => {
       const project = deps.getProject();
       if (!project) return textResult(NO_PROJECT);
-      const targetFile = canonicalFile(project, params.file ?? project.entry);
-      if (!targetFile) return textResult(`目标文件越出工程目录，拒绝：${params.file ?? project.entry}`);
-      const file = targetFile.file;
+      const resolved = resolveTableTarget(project, deps.getDrafts(), params.table, params.file, false);
+      if (!resolved.ok) return textResult(resolved.error);
+      const targetFile = resolved.target;
+      const file = clientFile(project, targetFile.file);
       const def = META_KEY_BY_NAME.get(params.key);
       if (!def) {
         const known = [...META_KEY_BY_NAME.keys()].slice(0, 40).join(", ");
@@ -240,7 +410,7 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
 
       let base: string;
       try {
-        base = baseText(file, targetFile.abs);
+        base = baseText(project, file, targetFile.abs);
       } catch (e) {
         return textResult(`目标文件读不到：${file}（${e instanceof Error ? e.message : String(e)}）`);
       }
@@ -257,6 +427,8 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
 
       const { result, proposalFindings } = validateAndCollect(deps, file, patched.text);
       const line = patched.text.split("\n").find((l) => l.includes(`${params.key}:`)) ?? "";
+      const claimed = claimTable(file, params.table);
+      if (!claimed.ok) return textResult(claimed.message);
       deps.pushProposal({
         id: randomUUID(),
         tool: "govio_set_metadata",
@@ -284,18 +456,19 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
       "从模型工程删除一张表块，并顺带删除提及该表的 Ref 行。**只产出提案等用户确认，不写盘**；" +
       "提案当场过 parse→规则链校验（残留 ref 会报出来，据此补 refs 或改表名）。",
     parameters: Type.Object({
-      file: Type.Optional(Type.String({ description: "目标文件（工程相对路径）；缺省 = manifest entry" })),
+      file: Type.Optional(Type.String({ description: "目标文件；省略时按表名自动定位其实际定义文件" })),
       table: Type.String({ description: "要删除的表名" }),
     }),
     execute: async (_toolCallId, params) => {
       const project = deps.getProject();
       if (!project) return textResult(NO_PROJECT);
-      const targetFile = canonicalFile(project, params.file ?? project.entry);
-      if (!targetFile) return textResult(`目标文件越出工程目录，拒绝：${params.file ?? project.entry}`);
-      const file = targetFile.file;
+      const resolved = resolveTableTarget(project, deps.getDrafts(), params.table, params.file, false);
+      if (!resolved.ok) return textResult(resolved.error);
+      const targetFile = resolved.target;
+      const file = clientFile(project, targetFile.file);
       let base: string;
       try {
-        base = baseText(file, targetFile.abs);
+        base = baseText(project, file, targetFile.abs);
       } catch (e) {
         return textResult(`目标文件读不到：${file}（${e instanceof Error ? e.message : String(e)}）`);
       }
@@ -304,6 +477,8 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
       if (!removed.ok) return textResult(`Table ${params.table} 不存在于 ${file}，拒绝`);
       const refsRemoved = removed.refsRemoved ?? 0;
       const { result, proposalFindings } = validateAndCollect(deps, file, removed.text);
+      const claimed = claimTable(file, params.table);
+      if (!claimed.ok) return textResult(claimed.message);
       deps.pushProposal({
         id: randomUUID(),
         tool: "govio_remove_table",
@@ -342,23 +517,33 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
     ],
     parameters: Type.Object({
       datasource: Type.String({ description: "govio-cli 已登记的数据源名（observe info --datasource 可看）" }),
-      schema: Type.Optional(Type.String({ description: "源库 schema，缺省 public" })),
-      tables: Type.Array(Type.String(), { description: "要逆向的表名（空数组 = 该 schema 全部表）" }),
+      schema: Type.Optional(Type.String({ description: "源库 schema（可选；DuckDB 默认 main，其余默认 public）" })),
+      tables: Type.Optional(Type.Array(Type.String(), { description: "要逆向的表名（省略或空数组 = 该 schema 全部表）" })),
+      dialect: Type.Optional(
+        Type.Union(
+          ["postgres", "mysql", "oracle", "snowflake", "duckdb"].map((d) => Type.Literal(d)) as [
+            ReturnType<typeof Type.Literal<"postgres">>,
+            ReturnType<typeof Type.Literal<"mysql">>,
+            ReturnType<typeof Type.Literal<"oracle">>,
+            ReturnType<typeof Type.Literal<"snowflake">>,
+            ReturnType<typeof Type.Literal<"duckdb">>,
+          ],
+          { description: "源库方言（postgres / mysql / oracle / snowflake / duckdb）" }
+        )
+      ),
     }),
     execute: async (_toolCallId, params) => {
       const project = deps.getProject();
       if (!project) return textResult(NO_PROJECT);
       const runner = deps.reverseRunner ? deps.reverseRunner() : runnerFromEnv();
-      const relDir = (() => {
-        const rel = relative(REPO_ROOT, project.dir).split("\\").join("/");
-        return rel === "" || rel.startsWith("..") ? "" : rel + "/";
-      })();
+      const relDir = projectDirPrefix(project.dir);
       const datasource = params.datasource;
       const result = reverseSource({
         runner,
         datasource,
         ...(params.schema !== undefined ? { schema: params.schema } : {}),
-        tables: params.tables,
+        tables: params.tables ?? [],
+        ...(params.dialect !== undefined ? { dialect: params.dialect } : {}),
         proposalPath: `${relDir}reverse-${datasource}.dbml`,
       });
 
@@ -386,5 +571,5 @@ export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {
     },
   });
 
-  return [upsertTable, setMetadata, removeTable, reverseSourceTool];
+  return [checkTool, upsertTable, setMetadata, removeTable, reverseSourceTool];
 }

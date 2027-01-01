@@ -183,6 +183,83 @@ describe("降级契约（D28：失败不抛，返回可定位 finding）", () =>
   });
 });
 
+describe("DuckDB 逆向兼容（默认 main schema / DECIMAL 不重复参数 / ENUM·STRUCT 兼容导入）", () => {
+  it("typeOf 遇到自带参数的 DECIMAL(18,2) 不重复拼 (18,2)(18,2)", () => {
+    const t = typeOf({ data_type: "DECIMAL(18,2)", character_maximum_length: null, numeric_precision: "18", numeric_scale: "2" });
+    assert.equal(t, "DECIMAL(18,2)");
+  });
+
+  it("dialect=duckdb 且省略 schema 时默认用 main；ENUM/STRUCT/DECIMAL(18,2) 可正常导入为 DBML", () => {
+    const duckData = {
+      datasources: ["ddb"],
+      dataframes: {
+        gvm_rev_columns: [
+          { table_schema: "main", table_name: "orders", column_name: "id", data_type: "BIGINT", character_maximum_length: null, numeric_precision: 64, numeric_scale: 0, is_nullable: "NO", column_default: null, ordinal_position: 1 },
+          { table_schema: "main", table_name: "orders", column_name: "amount", data_type: "DECIMAL(18,2)", character_maximum_length: null, numeric_precision: 18, numeric_scale: 2, is_nullable: "YES", column_default: null, ordinal_position: 2 },
+          { table_schema: "main", table_name: "orders", column_name: "status", data_type: "ENUM('active', 'inactive')", character_maximum_length: null, numeric_precision: null, numeric_scale: null, is_nullable: "YES", column_default: "'active'", ordinal_position: 3 },
+          { table_schema: "main", table_name: "orders", column_name: "meta", data_type: "STRUCT(k VARCHAR, v INTEGER)", character_maximum_length: null, numeric_precision: null, numeric_scale: null, is_nullable: "YES", column_default: null, ordinal_position: 4 },
+        ],
+        gvm_rev_pk: [
+          { constraint_name: "pk_orders", table_schema: "main", table_name: "orders", column_name: "id", ordinal_position: 1 },
+        ],
+        gvm_rev_fk: [],
+      },
+    };
+    const tmp = join(ROOT, ".tmp-duckdb-fixture.json");
+    writeFileSync(tmp, JSON.stringify(duckData));
+    try {
+      const r = reverseSource({
+        runner: nodeScriptRunner(STUB, { env: { ...process.env, GOVIO_CLI_STUB_DATA: tmp, GOVIO_CLI_STUB_STORE: `${tmp}.store` } }),
+        datasource: "ddb",
+        dialect: "duckdb",
+      });
+      assert.equal(r.ok, true, JSON.stringify(r.findings));
+      assert.equal(r.schema, "main");
+      assert.match(r.dsl, /Enum "enum_orders_status"/);
+      assert.match(r.dsl, /"amount" decimal\(18,2\)/);
+      assert.match(r.dsl, /"meta" json/);
+      assert.ok(r.rewrites.some((w) => w.field === "meta" && w.after === "json"));
+    } finally {
+      rmSync(tmp, { force: true });
+      rmSync(`${tmp}.store`, { force: true });
+    }
+  });
+
+  it("schema 不存在时 CFG-073 列出可用 schema 提示", () => {
+    const duckData = {
+      datasources: ["ddb"],
+      dataframes: {
+        gvm_rev_columns: [
+          { table_schema: "chocolate", table_name: "dim_channel", column_name: "channel_id", data_type: "BIGINT", character_maximum_length: null, numeric_precision: 64, numeric_scale: 0, is_nullable: "YES", column_default: null, ordinal_position: 1 },
+        ],
+        gvm_rev_pk: [],
+        gvm_rev_fk: [],
+        gvm_rev_schemas: [
+          { schema_name: "chocolate" },
+          { schema_name: "main" },
+          { schema_name: "information_schema" },
+        ],
+      },
+    };
+    const tmp = join(ROOT, ".tmp-duckdb-schema-hint.json");
+    writeFileSync(tmp, JSON.stringify(duckData));
+    try {
+      const r = reverseSource({
+        runner: nodeScriptRunner(STUB, { env: { ...process.env, GOVIO_CLI_STUB_DATA: tmp, GOVIO_CLI_STUB_STORE: `${tmp}.store` } }),
+        datasource: "ddb",
+        schema: "public",
+        dialect: "duckdb",
+      });
+      assert.equal(r.ok, false);
+      assert.equal(r.findings[0]?.code, "CFG-073");
+      assert.match(r.findings[0]?.message ?? "", /可用 schema：chocolate, main/);
+    } finally {
+      rmSync(tmp, { force: true });
+      rmSync(`${tmp}.store`, { force: true });
+    }
+  });
+});
+
 describe("位置索引与解析复用（与 check 链路同一份代码）", () => {
   it("提议区文本走 parseSingle → 位置索引可直接落到表/字段行", () => {
     const r = run();

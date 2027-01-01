@@ -137,14 +137,14 @@ export function loadManifest(path: string): LoadedManifest {
   const paradigmRaw = str(doc.paradigm);
   let paradigm: Paradigm = "3nf";
   if (!paradigmRaw) {
-    at(1, "CFG-025", "error", "缺 paradigm —— 规则引擎靠它选规则集，不得默认（一期应为 3nf，D29）");
+    at(1, "CFG-025", "error", "缺 paradigm —— 规则引擎靠它选规则集，不能省略（一期应写 3nf）");
   } else if (!(PARADIGMS as readonly string[]).includes(paradigmRaw)) {
     at(1, "CFG-026", "error", `paradigm 非法：${paradigmRaw}（允许：${PARADIGMS.join(" / ")}）`);
   } else {
     paradigm = paradigmRaw as Paradigm;
     if (paradigm !== "3nf")
       at(1, "CFG-027", "info",
-        `paradigm = ${paradigm}，但一期只启用 3NF 规则集（D27/D29）；该档位的键可写、规则二期生效`);
+        `paradigm = ${paradigm}，当前只启用 3NF 规则集；该档位的属性可以先写，规则二期生效`);
   }
 
   // ---- lifecycle_state ----
@@ -196,7 +196,7 @@ export function loadManifest(path: string): LoadedManifest {
   }
   if (materials.length === 0)
     at(1, "CFG-034", "info",
-      "inputs.materials 为空 —— 覆盖率与挂接率类判据（CV-/GL-/GV- 部分）将降 unknown，不阻塞（R11）");
+      "inputs.materials 为空 —— 依赖业务素材的覆盖率/术语类检查会标为待确认，不阻塞定稿");
 
   const tdsRaw = inputsRaw?.tds_source;
   let tds_source: string | null = null;
@@ -209,7 +209,7 @@ export function loadManifest(path: string): LoadedManifest {
   }
   if (tds_source === null)
     at(1, "CFG-036", "info",
-      "inputs.tds_source 为 null —— TDS 相关判据（DQ- 8 条 / GL-006·009 / XS-003 / GV-006·007）走 CSV adapter 或降 unknown（D33/R18）");
+      "inputs.tds_source 为 null —— 依赖 TDS 的比对类检查会标为待确认，不阻塞定稿");
 
   // ---- checks ----
   const checksRaw = doc.checks;
@@ -236,7 +236,7 @@ export function loadManifest(path: string): LoadedManifest {
   }
   if (gateMode === "reference_only")
     at(1, "CFG-039", "warn",
-      "gate.mode = reference_only（仅参考模式）：门槛不阻塞定稿，**必须写进证据包**（谁/何时/为何，SC-004）");
+      "gate.mode = reference_only（仅参考模式）：门槛不阻塞定稿，但必须在评审记录/证据包里写清谁、何时、为何放宽");
 
   const blockRaw = gateRaw?.block_on;
   let block_on: Severity[] = ["error"];
@@ -254,7 +254,7 @@ export function loadManifest(path: string): LoadedManifest {
   const scorecard_thresholds = gateRaw?.scorecard_thresholds ?? null;
   if (scorecard_thresholds !== null && scorecard_thresholds !== undefined)
     at(1, "CFG-042", "info",
-      "gate.scorecard_thresholds 非空，但**一期不启用分数阈值**（D17 修订：分数只出分不阻塞，二期按试点分布定值）");
+      "gate.scorecard_thresholds 非空，但当前不启用分数阈值：分数只作参考，不阻塞定稿，二期再按实际分布启用");
 
   // ---- naming_pack（可选）----
   let naming_pack: string | undefined;

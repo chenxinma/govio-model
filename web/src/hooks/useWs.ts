@@ -7,9 +7,10 @@
  * （不另立 welcome 消息，见 shared/ws-protocol.ts）。
  */
 import { useEffect } from "react";
-import type { WSServerMessage } from "../../../shared/ws-protocol.ts";
+import { dispatchServerMessage } from "../ws-dispatch.ts";
 import { dirtyPaths, useStore } from "../store.ts";
 import { connect, onMessage, onStatus, send } from "../ws.ts";
+import type { FileBuffer } from "../types.ts";
 
 /** 连接后等待服务端 ready 的宽限窗口（有工程时 ready 在握手后立刻到达） */
 const READY_PROBE_MS = 250;
@@ -49,102 +50,21 @@ function downloadText(fileName: string, text: string, mime: string): void {
   URL.revokeObjectURL(url);
 }
 
-function dispatch(msg: WSServerMessage): void {
-  const store = useStore.getState();
-  switch (msg.type) {
-    case "ready":
-      store.ingestReady(msg);
-      // 初始渲染：无脏文件也要拿到 model/anchors —— 发空 overrides 的 check（纯磁盘态）
-      send({ type: "check", drafts: {} });
-      send({ type: "get_available_models" });
-      break;
-    case "project_list_result":
-      store.setProjectList(msg.projects);
-      break;
-    case "project_error":
-      store.failProject({ message: msg.message, code: msg.code });
-      break;
-    case "check_result":
-      store.applyCheckResult(msg.result);
-      break;
-    case "saved":
-      store.markSaved(msg.path);
-      store.markManifestSaved(msg.path);
-      break;
-    case "error":
-      store.pushChat({ kind: "assistant", text: `error: ${msg.message}` });
-      store.setAgentStatus("error", msg.message);
-      break;
-    case "agent_start":
-      store.setAgentStatus("running");
-      break;
-    case "agent_end":
-      store.setAgentStatus("idle");
-      break;
-    case "message_start":
-      store.beginAssistant();
-      break;
-    case "text_delta":
-      store.appendAssistantDelta(msg.content);
-      break;
-    case "tool_start":
-      store.pushChat({
-        kind: "tool",
-        name: msg.toolName,
-        ...(msg.toolCallId !== undefined ? { toolCallId: msg.toolCallId } : {}),
-        status: "running",
-      });
-      break;
-    case "tool_end":
-      store.finishTool(msg.toolName, msg.toolCallId, msg.success);
-      break;
-    case "proposal":
-      store.addProposal(msg.proposal);
-      break;
-    case "chat_status":
-      store.setAgentStatus(msg.status, msg.message);
-      break;
-    case "chat_cleared":
-      store.clearChat();
-      break;
-    case "available_models": {
-      store.setModelOptions(msg.models);
-      if (msg.current) {
-        store.setSelectedModel(msg.current);
-        storeModel(msg.current);
-      } else {
-        // 服务端尚无选择：恢复本地记忆（需在可选列表内）
-        const saved = readStoredModel();
-        if (saved && msg.models.some((m) => m.provider === saved.provider && m.modelId === saved.modelId)) {
-          send({ type: "set_model", provider: saved.provider, modelId: saved.modelId });
-        }
-      }
-      break;
-    }
-    case "model_set":
-      store.setSelectedModel({ provider: msg.provider, modelId: msg.modelId });
-      storeModel({ provider: msg.provider, modelId: msg.modelId });
-      break;
-    case "report_exported": {
-      const safe = msg.model.replace(/[^\w.-]+/g, "_") || "model";
-      if (msg.kind === "scorecard") downloadText(`${safe}-scorecard.json`, msg.text, "application/json");
-      else downloadText(`${safe}-design-doc.md`, msg.text, "text/markdown");
-      break;
-    }
-    case "reverse_result":
-      store.setReverseResult(msg.result);
-      break;
-    // 其余消息类型（thinking_delta / message_end）本期不渲染：容忍未知
-    default:
-      break;
+function dirtyDrafts(files: Record<string, FileBuffer>): Record<string, string> {
+  const drafts: Record<string, string> = {};
+  for (const p of dirtyPaths(files)) {
+    const buf = files[p];
+    if (buf) drafts[p] = buf.text;
   }
+  return drafts;
 }
 
 export function useWs(): void {
   // 连接 + 消息分发
   useEffect(() => {
     let probeTimer: number | undefined;
-    const offMessage = onMessage(dispatch);
+    const handlers = { send, readStoredModel, storeModel, downloadText };
+    const offMessage = onMessage((msg) => dispatchServerMessage(msg, handlers));
     const offStatus = onStatus((connected) => {
       window.clearTimeout(probeTimer);
       if (!connected) {
@@ -174,11 +94,7 @@ export function useWs(): void {
       if (state.files === prev.files) return;
       window.clearTimeout(timer);
       if (state.phase !== "studio") return;
-      const drafts: Record<string, string> = {};
-      for (const p of dirtyPaths(state.files)) {
-        const buf = state.files[p];
-        if (buf) drafts[p] = buf.text;
-      }
+      const drafts = dirtyDrafts(state.files);
       if (Object.keys(drafts).length === 0) return;
       timer = window.setTimeout(() => {
         if (useStore.getState().phase !== "studio") return;

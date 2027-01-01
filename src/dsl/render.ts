@@ -14,6 +14,7 @@
  * 字段 metadata 改写假设字段行是单行 `[...]`（多行字段括号会显式报错，不猜）。
  */
 import type { FieldJson, TableJson } from "./parse.ts";
+import { upsertUseImport } from "./imports.ts";
 
 /** 字段规格（工具参数形状） */
 export interface FieldSpec {
@@ -38,12 +39,19 @@ export interface TableSpec {
   note?: string;
 }
 
+/** Ref 端点：旧调用用 field，复合关系用 fields；两者恰好提供一个。 */
+export type RefEndpointSpec =
+  | { table: string; field: string; fields?: never }
+  | { table: string; field?: never; fields: string[] };
+
 /** 引用规格（工具参数形状） */
 export interface RefSpec {
-  from: { table: string; field: string };
-  to: { table: string; field: string };
+  from: RefEndpointSpec;
+  to: RefEndpointSpec;
   /** DBML 关系符，缺省 `<`（左一右多） */
   relation?: "-" | "<" | ">" | "<>";
+  /** 工具链路由：Ref 所在文件；只参与提案路由，不渲染进 DBML */
+  file?: string;
 }
 
 /** 表级 metadata 的规范键序（与样例工程书写习惯一致）；其余键字母序兜底 */
@@ -72,13 +80,13 @@ function renderNote(text: string): string {
   return `Note: '${text.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
 }
 
-/** 渲染一个规范表块（不含首尾空行） */
-export function renderTableBlock(spec: TableSpec): string {
+/** 渲染一个规范表块（不含首尾空行）；headerName 用于保留已有表的 schema 限定名。 */
+export function renderTableBlock(spec: TableSpec, headerName = spec.name): string {
   const meta = metaEntries(spec.metadata);
   const lines: string[] = [];
-  if (meta.length === 0) lines.push(`Table ${spec.name} {`);
+  if (meta.length === 0) lines.push(`Table ${headerName} {`);
   else {
-    lines.push(`Table ${spec.name} [`);
+    lines.push(`Table ${headerName} [`);
     // 末行不带逗号：@dbml/core 对尾逗号报「Expect a non-empty attribute name」（实测 DSL-1010）
     meta.forEach(([k, v], i) => lines.push(`  ${k}: ${renderMetaValue(v)}${i < meta.length - 1 ? "," : ""}`));
     lines.push("] {");
@@ -100,26 +108,119 @@ export function renderTableBlock(spec: TableSpec): string {
   return lines.join("\n");
 }
 
-/** 渲染一行 Ref（缺省关系符 `<`） */
+/** 渲染一行 Ref（缺省关系符 `<`）；复合端点使用 table.(a, b)。 */
 export function renderRefLine(spec: RefSpec): string {
   const rel = spec.relation ?? "<";
-  return `Ref: ${spec.from.table}.${spec.from.field} ${rel} ${spec.to.table}.${spec.to.field}`;
+  return `Ref: ${renderRefEndpoint(spec.from)} ${rel} ${renderRefEndpoint(spec.to)}`;
+}
+
+function renderRefEndpoint(endpoint: RefEndpointSpec): string {
+  const table = endpoint.table;
+  const field = endpoint.field as string | undefined;
+  const listed = endpoint.fields as string[] | undefined;
+  if (field !== undefined && listed !== undefined)
+    throw new Error(`Ref 端点 ${table} 不能同时指定 field 与 fields`);
+  const fields = listed ?? (field !== undefined ? [field] : []);
+  if (fields.length === 0 || fields.some((f) => f.trim() === ""))
+    throw new Error(`Ref 端点 ${table} 至少需要一个非空字段`);
+  const target = fields.length === 1 ? `.${fields[0]}` : `.(${fields.join(", ")})`;
+  return `${table}${target}`;
 }
 
 // ---- 块定位（行扫描；0-based 行号，含端点）----
 
-/** 找 `Table <name>` 块：起始行 = 顶格 `Table name` 头，结束行 = 其后首个顶格 `}` */
-export function findTableBlock(text: string, name: string): { start: number; end: number } | null {
-  const lines = text.split("\n");
-  const head = new RegExp(`^Table\\s+${escapeRe(name)}\\b`);
-  for (let i = 0; i < lines.length; i++) {
-    if (!head.test(lines[i] ?? "")) continue;
-    for (let j = i + 1; j < lines.length; j++) {
-      if (/^}\s*$/.test(lines[j] ?? "")) return { start: i, end: j };
+interface QualifiedIdentifier {
+  raw: string;
+  parts: string[];
+  end: number;
+}
+
+function parseQualifiedIdentifier(text: string, start: number): QualifiedIdentifier | null {
+  let i = start;
+  while (/\s/.test(text[i] ?? "")) i++;
+  const rawStart = i;
+  const parts: string[] = [];
+  while (i < text.length) {
+    let value = "";
+    if (text[i] === '"') {
+      i++;
+      let closed = false;
+      while (i < text.length) {
+        const ch = text[i]!;
+        if (ch === "\\" && i + 1 < text.length) {
+          value += text[i + 1];
+          i += 2;
+        } else if (ch === '"') {
+          i++;
+          closed = true;
+          break;
+        } else {
+          value += ch;
+          i++;
+        }
+      }
+      if (!closed) return null;
+    } else {
+      const begin = i;
+      while (i < text.length && /[A-Za-z0-9_$]/.test(text[i]!)) i++;
+      if (i === begin) return null;
+      value = text.slice(begin, i);
     }
-    return null; // 有头无尾 = 文件截断，视为未找到（不猜块边界）
+    parts.push(value);
+    let dot = i;
+    while (/\s/.test(text[dot] ?? "")) dot++;
+    if (text[dot] !== ".") return { raw: text.slice(rawStart, i), parts, end: i };
+    i = dot + 1;
+    while (/\s/.test(text[i] ?? "")) i++;
   }
   return null;
+}
+
+function sameTableIdentifier(actual: QualifiedIdentifier, requested: string): boolean {
+  const want = parseQualifiedIdentifier(requested, 0);
+  if (!want) return false;
+  if (want.parts.length === 1) return actual.parts[actual.parts.length - 1] === want.parts[0];
+  return actual.parts.length === want.parts.length && actual.parts.every((p, i) => p === want.parts[i]);
+}
+
+export interface TableBlockRange {
+  start: number;
+  end: number;
+  /** 原声明中的表名（保留引号与 schema 限定） */
+  header: string;
+  /** 去引号后的限定名分段 */
+  parts: string[];
+}
+
+/** 找文本中全部匹配表块；裸表名可匹配 schema 限定声明，完整限定名则逐段比较。 */
+export function findTableBlocks(text: string, name: string): TableBlockRange[] {
+  const lines = text.split("\n");
+  const out: TableBlockRange[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    const head = /^Table\s+/.exec(line);
+    if (!head) continue;
+    const identifier = parseQualifiedIdentifier(line, head[0].length);
+    if (!identifier || !sameTableIdentifier(identifier, name)) continue;
+    let after = identifier.end;
+    while (/\s/.test(line[after] ?? "")) after++;
+    const rest = line.slice(after);
+    if (rest !== "" && !rest.startsWith("[") && !rest.startsWith("{")) continue;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (/^}\s*$/.test(lines[j] ?? "")) {
+        out.push({ start: i, end: j, header: identifier.raw, parts: identifier.parts });
+        i = j;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** 找 `Table <name>` 块：起始行 = 顶格 `Table name` 头，结束行 = 其后首个顶格 `}` */
+export function findTableBlock(text: string, name: string): { start: number; end: number } | null {
+  const found = findTableBlocks(text, name)[0];
+  return found ? { start: found.start, end: found.end } : null;
 }
 
 function escapeRe(s: string): string {
@@ -134,8 +235,8 @@ export interface UpsertResult {
 
 /** upsert 表块：有则整块替换（规范渲染），无则追加到文件尾 */
 export function upsertTableBlock(text: string, spec: TableSpec): UpsertResult {
-  const block = renderTableBlock(spec);
-  const found = findTableBlock(text, spec.name);
+  const found = findTableBlocks(text, spec.name)[0];
+  const block = renderTableBlock(spec, found?.header ?? spec.name);
   if (found) {
     const lines = text.split("\n");
     lines.splice(found.start, found.end - found.start + 1, ...block.split("\n"));
@@ -180,7 +281,7 @@ export interface PatchResult {
  * 无括号则补建。不碰字段与 Note。
  */
 export function patchTableMetadata(text: string, table: string, key: string, value: string | number | boolean): PatchResult {
-  const found = findTableBlock(text, table);
+  const found = findTableBlocks(text, table)[0];
   if (!found) return { text, ok: false, error: `表中不存在 Table ${table}` };
   const lines = text.split("\n");
   // 表头 = start 行起直到含 `] {` 或 `{` 的行
@@ -201,7 +302,7 @@ export function patchTableMetadata(text: string, table: string, key: string, val
   meta[key] = value;
   // 重写头部：第一行 `Table name [` + 规范 metadata + `] {`
   const entries = metaEntries(meta);
-  const newHeader: string[] = [`Table ${table} [`];
+  const newHeader: string[] = [`Table ${found.header} [`];
   entries.forEach(([k, v], i) => newHeader.push(`  ${k}: ${renderMetaValue(v)}${i < entries.length - 1 ? "," : ""}`));
   newHeader.push("] {");
   lines.splice(found.start, headerEnd - found.start + 1, ...newHeader);
@@ -215,18 +316,22 @@ export function patchTableMetadata(text: string, table: string, key: string, val
 export function patchFieldMetadata(
   text: string, table: string, field: string, key: string, value: string | number | boolean
 ): PatchResult {
-  const found = findTableBlock(text, table);
-  if (!found) return { text, ok: false, error: `表中不存在 Table ${table}` };
+  const fieldStart = findTableBlock(text, table);
+  if (!fieldStart) return { text, ok: false, error: `表中不存在 Table ${table}` };
+  const found = fieldStart;
   const lines = text.split("\n");
-  const fieldRe = new RegExp(`^\\s+${escapeRe(field)}\\s+`);
   for (let i = found.start + 1; i < found.end; i++) {
     const line = lines[i] ?? "";
-    if (!fieldRe.test(line)) continue;
-    const m = /^(\s+)(\S+)\s+([^[]*?)\s*(?:\[(.*)\])?\s*$/.exec(line);
+    const indent = /^\s*/.exec(line)?.[0] ?? "";
+    const identifier = parseQualifiedIdentifier(line, indent.length);
+    if (!identifier || identifier.parts.length !== 1 || identifier.parts[0] !== field) continue;
+    const rest = line.slice(identifier.end);
+    const m = /^(\s+)([^[]*?)\s*(?:\[(.*)\])?\s*$/.exec(rest);
     if (!m) return { text, ok: false, error: `字段 ${table}.${field} 行形状无法识别` };
     if (line.includes("[") && !line.trimEnd().endsWith("]"))
       return { text, ok: false, error: `字段 ${table}.${field} 的括号是多行形态，请改用 govio_upsert_table 整表重写` };
-    const [, indent = "", fname = "", ftype = "", bracket] = m;
+    const [, , ftype = "", bracket] = m;
+    const fname = identifier.raw;
     const parts: string[] = bracket ? splitBracket(bracket ?? "") : [];
     const structural: string[] = [];
     const meta: Record<string, string | number | boolean> = {};
@@ -269,10 +374,10 @@ function parseMetaLiteral(raw: string): string | number | boolean {
   return raw;
 }
 
-/** upsert Ref 行：已存在（规范化后同形）则不动，否则追加到文件尾 */
+/** upsert Ref 行：忽略空格与复合列逗号差异；已存在同形则不重复追加。 */
 export function upsertRefLine(text: string, spec: RefSpec): UpsertResult {
   const line = renderRefLine(spec);
-  const norm = (s: string): string => s.replace(/\s+/g, " ").trim();
+  const norm = (s: string): string => s.trim().replace(/\s+/g, " ").replace(/\s*,\s*/g, ",").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")");
   const existing = text.split("\n").some((l) => /^Ref:/.test(l) && norm(l) === norm(line));
   if (existing) return { text, created: false };
   const sep = text.length === 0 || text.endsWith("\n") ? "" : "\n";
@@ -290,7 +395,9 @@ export function tableFromJson(json: { schemas?: { tables?: TableJson[] }[] }, na
  * 先 Apply 的其他表的修改。服务端工具渲染校验与客户端 Apply 共用这一份实现。
  */
 export type DslOp =
-  | { kind: "upsert_table"; table: TableSpec; refs?: RefSpec[] }
+  | { kind: "upsert_table"; table: TableSpec; refs?: RefSpec[]; uses?: string[] }
+  | { kind: "upsert_refs"; refs: RefSpec[]; uses?: string[] }
+  | { kind: "upsert_use"; spec: string }
   | {
       kind: "set_metadata";
       target: "table" | "field";
@@ -306,23 +413,39 @@ export type ApplyOpResult =
   | { ok: false; error: string };
 
 export function applyDslOp(text: string, op: DslOp): ApplyOpResult {
-  switch (op.kind) {
-    case "upsert_table": {
-      let out = upsertTableBlock(text, op.table).text;
-      for (const ref of op.refs ?? []) out = upsertRefLine(out, ref).text;
-      return { ok: true, text: out };
+  try {
+    switch (op.kind) {
+      case "upsert_table": {
+        let out = text;
+        for (const spec of op.uses ?? []) out = upsertUseImport(out, spec).text;
+        out = upsertTableBlock(out, op.table).text;
+        for (const ref of op.refs ?? []) out = upsertRefLine(out, ref).text;
+        return { ok: true, text: out };
+      }
+      case "upsert_refs": {
+        let out = text;
+        for (const spec of op.uses ?? []) out = upsertUseImport(out, spec).text;
+        for (const ref of op.refs) out = upsertRefLine(out, ref).text;
+        return { ok: true, text: out };
+      }
+      case "upsert_use": {
+        const r = upsertUseImport(text, op.spec);
+        return { ok: true, text: r.text };
+      }
+      case "set_metadata": {
+        const r = op.target === "table"
+          ? patchTableMetadata(text, op.table, op.key, op.value)
+          : patchFieldMetadata(text, op.table, op.field ?? "", op.key, op.value);
+        return r.ok ? { ok: true, text: r.text } : { ok: false, error: r.error ?? "metadata 修改失败" };
+      }
+      case "remove_table": {
+        const r = removeTableBlock(text, op.table);
+        if (!r.removed) return { ok: false, error: `Table ${op.table} 不存在，无法删除` };
+        return { ok: true, text: r.text, refsRemoved: r.refsRemoved };
+      }
     }
-    case "set_metadata": {
-      const r = op.target === "table"
-        ? patchTableMetadata(text, op.table, op.key, op.value)
-        : patchFieldMetadata(text, op.table, op.field ?? "", op.key, op.value);
-      return r.ok ? { ok: true, text: r.text } : { ok: false, error: r.error ?? "metadata 修改失败" };
-    }
-    case "remove_table": {
-      const r = removeTableBlock(text, op.table);
-      if (!r.removed) return { ok: false, error: `Table ${op.table} 不存在，无法删除` };
-      return { ok: true, text: r.text, refsRemoved: r.refsRemoved };
-    }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
 }
 

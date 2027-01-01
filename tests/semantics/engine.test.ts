@@ -292,6 +292,32 @@ describe("坏模型：CM 规则必须真的报得出来", () => {
     assert.match(hit("CM-008")[0]!.message, /未声明 precision/);
   });
 
+  it("CM-007 目标方言只有 duckdb 时不要求 varchar 长度，但金额浮点仍报", () => {
+    const p = tempProject(
+      'Table t {\n  id bigint [pk, definition: "主键"]\n  code varchar [definition: "编码"]\n  amount float [definition: "金额"]\n}\n',
+      "targets: [duckdb]"
+    );
+    try {
+      const rr = checkProject({ manifestPath: p.path, namingPackPath: NAMING_PACK });
+      const m7 = rr.findings.filter((f) => f.code === "CM-007");
+      assert.equal(m7.length, 1, m7.map((f) => f.message).join(" | "));
+      assert.match(m7[0]!.message, /金额类字段禁用浮点/);
+      assert.doesNotMatch(m7[0]!.message, /应声明长度/);
+    } finally { p.cleanup(); }
+  });
+
+  it("CM-007 多方言含 postgres 时仍要求 varchar 长度", () => {
+    const p = tempProject(
+      'Table t {\n  id bigint [pk, definition: "主键"]\n  code varchar [definition: "编码"]\n}\n',
+      "targets: [duckdb, postgres]"
+    );
+    try {
+      const rr = checkProject({ manifestPath: p.path, namingPackPath: NAMING_PACK });
+      const m7 = rr.findings.filter((f) => f.code === "CM-007");
+      assert.ok(m7.some((f) => /应声明长度/.test(f.message)), m7.map((f) => f.message).join(" | "));
+    } finally { p.cleanup(); }
+  });
+
   it("F9 回归：带参数的类型不被误判为「不在允许清单」", () => {
     // varchar(200) / decimal(18,2) 必须能匹配白名单里的 varchar / decimal
     const bad = hit("CM-007").map((f) => f.message).join(" | ");

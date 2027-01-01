@@ -196,7 +196,7 @@ describe("SC 组 5 条（needs 分层 + 二期停用）", () => {
     assert.equal(r.rules.states["SC-003"], "consistent");
     assert.ok(r.findings.some((f) => f.code === "SC-003" && f.severity === "info"));
     assert.equal(r.rules.states["SC-005"], "unknown");
-    assert.match(r.findings.find((f) => f.code === "SC-005")!.message, /无上版/);
+    assert.match(r.findings.find((f) => f.code === "SC-005")!.message, /上一版|基线/);
   });
 
   it("SC-005 有基线且下降 → warn 级 conflict（不阻塞）", () => {

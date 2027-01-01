@@ -19,7 +19,7 @@ export interface FileBuffer {
 
 /** model.yaml 的 draft buffer（设置面板编辑，save 走同一条写盘路径） */
 export interface ManifestBuffer {
-  /** 清单文件路径（仓库根相对或绝对；save 直接回传） */
+  /** 清单文件键；工程内为 model.yaml，save 直接回传 */
   path: string;
   /** 设置面板 textarea 当前文本 */
   text: string;

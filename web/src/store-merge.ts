@@ -6,7 +6,7 @@
  * —— 编辑中的行连同光标一起消失，且没有任何提示。所以同一工程的 `ready` 只做
  * 「磁盘 + 脏 buffer」合并，不重建。
  *
- * 工程身份：优先比 `projectDir`（仓库根相对目录，稳定），旧服务端没有该字段时
+ * 工程身份：优先比 `projectDir`（数据根相对目录，稳定），旧服务端没有该字段时
  * 回退比 `project`（manifest name）。只比 name 会在两个方向出错：同名工程串 draft、
  * 改名后重连被判成换工程而丢 draft。
  *
@@ -26,17 +26,23 @@
  */
 import type { FileBuffer, ManifestBuffer, ProposalOutcome } from "./types.ts";
 import type { WSProposal, WSServerMessage } from "../../shared/ws-protocol.ts";
+import { projectFileKey, sameDbmlPath } from "./path.ts";
 
 /** 合并前的 per-project 状态（`ingestReady` 从 store 里取的片段） */
 export interface ReadyMergePrev {
   /** 当前工程名（空串 = 尚未进入任何工程） */
   project: string;
-  /** 当前工程目录（仓库根相对，空串 = 未知 / 旧服务端） */
+  /** 当前工程目录（数据根相对，空串 = 未知 / 旧服务端） */
   projectDir: string;
+  /** 上次 ready 的入口身份；用于把旧绝对路径草稿迁到工程相对键。 */
+  entry?: string;
+  activePath?: string | null;
   files: Record<string, FileBuffer>;
   manifest: ManifestBuffer | null;
   proposals: WSProposal[];
   handledProposals: Record<string, ProposalOutcome>;
+  /** 已确认删除的文件；旧调用可缺省 */
+  deletedPaths?: string[];
 }
 
 /** 合并结果：`ingestReady` 直接写进 store 的四项 */
@@ -45,6 +51,9 @@ export interface ReadyMerge {
   manifest: ManifestBuffer | null;
   proposals: WSProposal[];
   handledProposals: Record<string, ProposalOutcome>;
+  deletedPaths: string[];
+  /** 同工程旧路径别名内容冲突时给出明确提示；优先保留激活草稿。 */
+  pathConflicts?: string[];
 }
 
 /** ready 消息（`files` 为磁盘真源） */
@@ -63,39 +72,69 @@ export function isSameProject(prev: ReadyMergePrev, msg: ReadyMessage): boolean 
  */
 export function mergeReadyFiles(prev: ReadyMergePrev, msg: ReadyMessage): ReadyMerge {
   const sameProject = isSameProject(prev, msg);
+  const pathContext = sameProject
+    ? { entry: prev.entry ?? msg.entry, entryKey: msg.entry, projectDir: msg.projectDir ?? prev.projectDir }
+    : { entry: msg.entry, entryKey: msg.entry, projectDir: msg.projectDir };
+  const normalizeKey = (path: string): string => projectFileKey(path, pathContext);
+  const deletedPaths = msg.deletedPaths !== undefined
+    ? msg.deletedPaths.map(normalizeKey)
+    : (sameProject ? (prev.deletedPaths ?? []).map(normalizeKey) : []);
+  const isDeleted = (path: string): boolean => deletedPaths.some((deleted) => sameDbmlPath(deleted, path));
+  const previousFiles: Record<string, FileBuffer> = {};
+  const origins = new Map<string, string>();
+  const pathConflicts: string[] = [];
+
+  if (sameProject) {
+    for (const [path, buf] of Object.entries(prev.files)) {
+      const key = normalizeKey(path);
+      const existing = previousFiles[key];
+      if (existing !== undefined) {
+        if (existing.text !== buf.text || existing.savedText !== buf.savedText) {
+          pathConflicts.push(`${origins.get(key) ?? key} / ${path}`);
+        }
+        const active = prev.activePath !== undefined && prev.activePath !== null && sameDbmlPath(prev.activePath, path);
+        const existingPath = origins.get(key) ?? key;
+        const existingActive = prev.activePath !== undefined && prev.activePath !== null && sameDbmlPath(prev.activePath, existingPath);
+        if (!active && (existingActive || existing.text !== existing.savedText || buf.text === buf.savedText)) continue;
+      }
+      previousFiles[key] = { text: buf.text, savedText: buf.savedText };
+      origins.set(key, path);
+    }
+  }
 
   const files: Record<string, FileBuffer> = {};
   for (const f of msg.files) {
-    const buf = sameProject ? prev.files[f.path] : undefined;
+    const key = normalizeKey(f.path);
+    if (sameProject && isDeleted(key)) continue;
+    const buf = sameProject ? previousFiles[key] : undefined;
     if (buf !== undefined && buf.text !== buf.savedText) {
-      files[f.path] = { text: buf.text, savedText: f.text };
+      files[key] = { text: buf.text, savedText: f.text };
     } else {
-      files[f.path] = { text: f.text, savedText: f.text };
+      files[key] = { text: f.text, savedText: f.text };
     }
   }
 
   if (sameProject) {
-    for (const path of Object.keys(prev.files)) {
-      if (files[path] !== undefined) continue;
-      const buf = prev.files[path];
-      if (buf === undefined || buf.text === buf.savedText) continue;
-      // 磁盘上没有该 path（新建未保存）：savedText 保持原值，脏标记不变
+    for (const [path, buf] of Object.entries(previousFiles)) {
+      if (files[path] !== undefined || isDeleted(path) || buf.text === buf.savedText) continue;
       files[path] = { text: buf.text, savedText: buf.savedText };
     }
   }
 
-  // model.yaml：同工程且脏 → 保 text；其余（换工程 / 不脏 / 旧端无 manifest）沿用磁盘
   let manifest: ManifestBuffer | null = msg.manifest
-    ? { path: msg.manifest.path, text: msg.manifest.text, savedText: msg.manifest.text }
+    ? { path: normalizeKey(msg.manifest.path), text: msg.manifest.text, savedText: msg.manifest.text }
     : null;
   if (
     sameProject && manifest !== null && prev.manifest !== null &&
-    prev.manifest.path === manifest.path && prev.manifest.text !== prev.manifest.savedText
+    normalizeKey(prev.manifest.path) === manifest.path && prev.manifest.text !== prev.manifest.savedText
   ) {
     manifest = { path: manifest.path, text: prev.manifest.text, savedText: manifest.text };
   }
 
+  const proposals = sameProject
+    ? prev.proposals.map((proposal) => ({ ...proposal, path: normalizeKey(proposal.path) }))
+    : [];
   return sameProject
-    ? { files, manifest, proposals: prev.proposals, handledProposals: prev.handledProposals }
-    : { files, manifest, proposals: [], handledProposals: {} };
+    ? { files, manifest, proposals, handledProposals: prev.handledProposals, deletedPaths, pathConflicts }
+    : { files, manifest, proposals, handledProposals: {}, deletedPaths, pathConflicts };
 }

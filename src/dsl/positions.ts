@@ -16,8 +16,8 @@
  *   · **model JSON**（`parse.ts` 的 ModelJson）—— 可序列化、确定性、可缓存，作为规则引擎的输入
  *   · **PositionIndex**（本模块）—— 从 database 对象抽出的定位旁路，只读、不可序列化
  */
-import { toRelativePath } from "./parse.ts";
-import type { DbmlFilepath } from "./parse.ts";
+import { createSourcePathContext, normalizeSourcePath, sourcePathFromToken } from "./parse.ts";
+import type { DbmlFilepath, SourcePathContext } from "./parse.ts";
 
 export interface Position {
   path: string;
@@ -37,13 +37,13 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null;
 }
 
-function toPosition(token: unknown, fallbackPath: string): Position | undefined {
+function toPosition(token: unknown, fallbackPath: string, context: SourcePathContext): Position | undefined {
   if (!isRecord(token)) return undefined;
   const start = isRecord(token.start) ? token.start : undefined;
   if (!start || typeof start.line !== "number") return undefined;
   const end = isRecord(token.end) ? token.end : undefined;
   return {
-    path: toRelativePath(token.filepath as DbmlFilepath | undefined, fallbackPath),
+    path: sourcePathFromToken(token.filepath as DbmlFilepath | undefined, fallbackPath, context),
     line: start.line,
     column: typeof start.column === "number" ? start.column : 1,
     ...(end && typeof end.line === "number" ? { endLine: end.line } : {}),
@@ -79,7 +79,12 @@ export interface PositionIndex {
  * **只读**：不改 database，也不持有它的引用之外的东西（抽出的是纯数据），
  * 因此索引可以自由缓存、传递，不受 database 可变性影响。
  */
-export function buildPositions(database: unknown, fallbackPath = "<unknown>"): PositionIndex {
+export function buildPositions(
+  database: unknown,
+  entryPath = "<unknown>",
+  context: SourcePathContext = createSourcePathContext(entryPath)
+): PositionIndex {
+  const fallbackPath = normalizeSourcePath(entryPath);
   const tables = new Map<string, Position>();
   const fieldsByTable = new Map<string, Map<string, Position>>();
   const refs: Position[] = [];
@@ -88,7 +93,7 @@ export function buildPositions(database: unknown, fallbackPath = "<unknown>"): P
   if (isRecord(database) && Array.isArray(database.schemas)) {
     database.schemas.forEach((rawSchema: unknown, si: number) => {
       if (!isRecord(rawSchema)) return;
-      const sPos = toPosition(rawSchema.token, fallbackPath);
+      const sPos = toPosition(rawSchema.token, fallbackPath, context);
       if (sPos) schemas.push(sPos);
 
       const schemaName = typeof rawSchema.name === "string" && rawSchema.name ? rawSchema.name : undefined;
@@ -98,7 +103,7 @@ export function buildPositions(database: unknown, fallbackPath = "<unknown>"): P
           if (!isRecord(rawTable)) continue;
           const name = typeof rawTable.name === "string" ? rawTable.name : undefined;
           if (!name) continue;
-          const tPos = toPosition(rawTable.token, sPos?.path ?? fallbackPath) ?? sPos;
+          const tPos = toPosition(rawTable.token, sPos?.path ?? fallbackPath, context) ?? sPos;
           if (tPos) {
             tables.set(name, tPos);
             if (schemaName && schemaName !== "public") tables.set(`${schemaName}.${name}`, tPos);
@@ -110,7 +115,7 @@ export function buildPositions(database: unknown, fallbackPath = "<unknown>"): P
               if (!isRecord(rawField)) continue;
               const fname = typeof rawField.name === "string" ? rawField.name : undefined;
               if (!fname) continue;
-              const fPos = toPosition(rawField.token, tPos?.path ?? fallbackPath) ?? tPos;
+              const fPos = toPosition(rawField.token, tPos?.path ?? fallbackPath, context) ?? tPos;
               if (fPos) fMap.set(fname, fPos);
             }
           }
@@ -121,7 +126,7 @@ export function buildPositions(database: unknown, fallbackPath = "<unknown>"): P
 
       if (Array.isArray(rawSchema.refs)) {
         for (const rawRef of rawSchema.refs) {
-          const rPos = isRecord(rawRef) ? toPosition(rawRef.token, sPos?.path ?? fallbackPath) ?? sPos : undefined;
+          const rPos = isRecord(rawRef) ? toPosition(rawRef.token, sPos?.path ?? fallbackPath, context) ?? sPos : undefined;
           if (rPos) refs.push(rPos);
         }
       }

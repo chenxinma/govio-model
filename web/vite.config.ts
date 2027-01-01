@@ -7,6 +7,14 @@ import { defineConfig, type Plugin } from "vite";
 const REPO_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
 /**
+ * dev 数据根：`npm run dev` 的 vite 进程 cwd 是 web/，若不管它，server/project.ts 的
+ * DATA_ROOT（GOVIO_HOME ?? 启动 cwd）就落到 web/ —— models/ 扫空、会话与 agent cwd 挪进 web/。
+ * 这里在**任何 ssrLoadModule 之前**（模块求值期）把数据根钉回仓库根，与改动前行为一致。
+ * 显式设置的 GOVIO_HOME（指向别处的数据目录）保持不变。
+ */
+process.env.GOVIO_HOME ??= REPO_ROOT;
+
+/**
  * 参考 govio-map 的 wsPlugin（server/index.ts）：configureServer 里把后端挂进
  * vite dev server，`vite` 单进程 = 前端 + 后端，`npm run dev` 一条命令拉起。
  *

@@ -23,8 +23,8 @@ import { fieldAt, tableAt } from "./anchors.ts";
 function noPack(code: string, pack: NamingPack, at: Anchor): RuleResult {
   if (isUsable(pack)) return ok();
   return unknown(
-    `${code} 无法判定：未加载企业规范包（当前为内置空包）——按三态纪律降 unknown，不猜、不误报。` +
-    `在 model.yaml 里配置 naming_pack 指向规范包文件后即可生效`,
+    `无法判定：未加载企业规范包（当前为内置空包），为避免误报先不检查。` +
+    `请在 model.yaml 里用 naming_pack 指向规范包文件，配置好后即可检查`,
     at
   );
 }
@@ -58,7 +58,7 @@ const CM002: RuleDefinition = {
     const max = paramNumber(ctx, "max_identifier_chars", ctx.namingPack.max_identifier_chars);
     return eachName(ctx, (name, at) =>
       name.length > max
-        ? violation(`名称 "${name}" 长 ${name.length} 字符，超过上限 ${max}（取最严方言 PG=63；MySQL=64、Oracle=128）`, at)
+        ? violation(`名称 "${name}" 长 ${name.length} 个字符，超过上限 ${max}（取最严的 PostgreSQL 63；MySQL 64、Oracle 128）。请缩写到 ${max} 字符以内`, at)
         : ok()
     );
   },
@@ -76,30 +76,30 @@ const CM003: RuleDefinition = {
     const results: RuleResult[] = [];
     // 表名大小写风格
     const tCase = caseProblem(ctx.table.name, pack);
-    if (tCase) results.push(violation(`表名${tCase}`, at));
+    if (tCase) results.push(violation(`表 "${ctx.table.name}" 命名不符合规范：${tCase}。请改成小写加下划线（snake_case）`, at));
 
     // 表名前缀 vs kind
     const kind = ctx.str("kind");
     const want = expectedPrefix(kind, pack);
     if (want && !ctx.table.name.startsWith(want))
       results.push(violation(
-        `表 "${ctx.table.name}" 的 kind=${kind} 要求前缀 "${want}"（规范包 naming.table_prefix_by_kind）`, at));
+        `表 "${ctx.table.name}" 声明 kind=${kind}，按规范包应以 "${want}" 开头。请改表名，或确认 kind 是否写对`, at));
 
     // 表名单复数：只做保守提示（以 s 结尾且规范要求单数）
     if (pack.naming.table_plural === "singular" && /[^s]s$/.test(ctx.table.name))
       results.push(violation(
-        `表 "${ctx.table.name}" 以 s 结尾，但规范要求单数形式（naming.table_plural=singular）；若确为复数语义请在规范包里调整`, at));
+        `表 "${ctx.table.name}" 以 s 结尾，但规范要求用单数形式。如确为复数语义，请在规范包里把 table_plural 改成 none`, at));
 
     // 字段名大小写风格 + 禁止前缀
     for (const f of ctx.table.fields ?? []) {
       const fat = fieldAt(ctx, ctx.table.name, f.name);
       const fCase = caseProblem(f.name, pack);
-      if (fCase) results.push(violation(`${ctx.table.name}.${f.name}：字段名${fCase}`, fat));
+      if (fCase) results.push(violation(`${ctx.table.name}.${f.name} 命名不符合规范：${fCase}。请改成小写加下划线（snake_case）`, fat));
       const lower = f.name.toLowerCase();
       for (const bad of pack.naming.column_forbidden_prefixes) {
         if (lower.startsWith(bad)) {
           results.push(violation(
-            `${ctx.table.name}.${f.name}：字段名带禁止前缀 "${bad}"（规范包 naming.column_forbidden_prefixes）`, fat));
+            `${ctx.table.name}.${f.name} 的列名不要以禁止前缀 "${bad}" 开头（规范包规定）。去掉这个冗余前缀即可`, fat));
           break;
         }
       }
@@ -160,12 +160,12 @@ const CM005: RuleDefinition = {
       const resolved = withMeaning.every((x) => x.term !== undefined) && terms.size === withMeaning.length;
       results.push(resolved
         ? note(
-            `表名 "${name}" 跨 ${domains.size} 个主题域含义不同，但已分别挂 term_id（${[...terms].sort().join(" / ")}）完成消歧：${detail}`,
+            `表名 "${name}" 在不同主题域含义不同，但已分别挂 term_id 区分（完成消歧：${[...terms].sort().join(" / ")}）：${detail}`,
             withMeaning[0]!.at
           )
         : violation(
-            `表名 "${name}" 跨 ${domains.size} 个主题域含义不同且**未全部挂 term_id 消歧**（${meanings.size} 种含义）：${detail}。` +
-            `同名不同义会让术语挂接率与贯标率失真 —— 请给每一侧挂上各自的 term_id，或重命名表`,
+            `表名 "${name}" 在 ${domains.size} 个主题域含义不同（${meanings.size} 种含义），却没有都挂 term_id 区分：${detail}。` +
+            `请给每一侧挂上各自的 term_id，或改掉其中一个表名`,
             withMeaning[0]!.at
           ));
     }
@@ -205,12 +205,12 @@ const CM005: RuleDefinition = {
       const resolved = withMeaning.every((x) => x.term !== undefined) && terms.size === withMeaning.length;
       results.push(resolved
         ? note(
-            `列名 "${name}" 跨 ${domains.size} 个主题域含义不同，但已分别挂 term_id（${[...terms].sort().join(" / ")}）完成消歧：${detail}`,
+            `列名 "${name}" 在不同主题域含义不同，但已分别挂 term_id 区分（完成消歧：${[...terms].sort().join(" / ")}）：${detail}`,
             withMeaning[0]!.at
           )
         : violation(
-            `列名 "${name}" 跨 ${domains.size} 个主题域含义不同且**未全部挂 term_id 消歧**（${meanings.size} 种 definition）：${detail}。` +
-            `同名不同义会让术语挂接率与贯标率失真 —— 请给每一侧挂上各自的 term_id，或重命名列`,
+            `列名 "${name}" 在 ${domains.size} 个主题域含义不同（${meanings.size} 种定义），却没有都挂 term_id 区分：${detail}。` +
+            `请给每一侧挂上各自的 term_id，或改掉其中一个列名`,
             withMeaning[0]!.at
           ));
     }
@@ -229,13 +229,13 @@ const CM006: RuleDefinition = {
     const tableHas = ctx.str("definition") !== undefined || (ctx.table.note ?? null) !== null;
     if (!tableHas)
       results.push(violation(
-        `表 "${ctx.table.name}" 既无 definition 也无 Note（治理侧无法判断这张表是什么）`, tAt));
+        `表 "${ctx.table.name}" 既没有 definition 也没有 Note，读者不知道它是做什么的。请补 definition`, tAt));
 
     for (const f of ctx.table.fields ?? []) {
       const has = f.metadata?.definition !== undefined || (f.note ?? null) !== null;
       if (!has)
         results.push(violation(
-          `${ctx.table.name}.${f.name} 既无 definition 也无 note`, fieldAt(ctx, ctx.table.name, f.name)));
+          `${ctx.table.name}.${f.name} 既没有 definition 也没有 note。请补上这一列的业务含义`, fieldAt(ctx, ctx.table.name, f.name)));
     }
     return violations(results);
   },
@@ -249,17 +249,20 @@ const CM007: RuleDefinition = {
     const pack = ctx.namingPack;
     const at = fieldAt(ctx, ctx.table.name, ctx.field.name);
     if (!isUsable(pack)) return noPack("CM-007", pack, at);
-    if (!ctx.typeName) return unknown(`${ctx.table.name}.${ctx.field.name} 无类型信息，无法判定 CM-007`, at);
+    if (!ctx.typeName) return unknown(`${ctx.table.name}.${ctx.field.name} 没有类型信息，无法检查类型是否合规。请补上列类型`, at);
 
     const results: RuleResult[] = [];
     const allowed = typeAllowed(ctx.typeName, pack);
     if (allowed === false)
       results.push(violation(
-        `${ctx.table.name}.${ctx.field.name} 的类型 "${ctx.typeName}" 不在企业允许清单（规范包 types.allowed）`, at));
+        `${ctx.table.name}.${ctx.field.name} 的类型 "${ctx.typeName}" 不在企业允许的类型清单里（规范包 types.allowed）`, at));
 
-    // 禁用组合：金额用浮点、码值用 text、变长字符无长度
+    // 禁用组合：金额用浮点、码值用 text、变长字符无长度。
+    // DuckDB 的字符类型不保存长度（逆向产物一律 varchar 无长度）；目标方言只有 duckdb 时豁免长度要求。
+    const targets = ctx.manifest.targets ?? [];
+    const allowNoLength = targets.length > 0 && targets.every((t) => t === "duckdb");
     const hasLength = (ctx.typeArgs ?? "").trim().length > 0;
-    const bad = forbiddenUsage(ctx.typeName, ctx.field.name, hasLength, pack);
+    const bad = forbiddenUsage(ctx.typeName, ctx.field.name, hasLength, pack, { allowNoLength });
     if (bad) results.push(violation(`${ctx.table.name}.${ctx.field.name}：${bad}`, at));
 
     return violations(results);
@@ -272,7 +275,7 @@ const CM008: RuleDefinition = {
   scope: "field",
   run: (ctx: FieldCtx) => {
     const at = fieldAt(ctx, ctx.table.name, ctx.field.name);
-    if (!ctx.typeName) return unknown(`${ctx.table.name}.${ctx.field.name} 无类型信息，无法判定 CM-008`, at);
+    if (!ctx.typeName) return unknown(`${ctx.table.name}.${ctx.field.name} 没有类型信息，无法检查精度/长度。请补上列类型`, at);
     const problem = precisionProblem(ctx.typeName, ctx.typeArgs, ctx.namingPack);
     return problem ? violation(`${ctx.table.name}.${ctx.field.name}：${problem}`, at) : ok();
   },
@@ -292,7 +295,8 @@ const CM009: RuleDefinition = {
     const prefixes = pack.domain_prefix_by_domain;
     if (Object.keys(prefixes).length === 0)
       return unknown(
-        `CM-009 无法判定：规范包未配置 domain.prefix_by_domain（企业主题域命名约定）`, at);
+        `无法判定：规范包没有配置主题域命名前缀（domain.prefix_by_domain），无法检查表名是否与主题域一致。` +
+        `需要时在规范包里补上各主题域的前缀`, at);
 
     const want = prefixes[domain];
     if (!want) return ok(); // 该 domain 未约定前缀
@@ -302,8 +306,8 @@ const CM009: RuleDefinition = {
     const otherDomain = Object.entries(prefixes).find(([d, p]) => p && d !== domain && ctx.table.name.startsWith(p));
     return violation(
       otherDomain
-        ? `表 "${ctx.table.name}" 声明 domain=${domain}，但命名前缀 "${otherDomain[1]}" 属于主题域 ${otherDomain[0]}`
-        : `表 "${ctx.table.name}" 声明 domain=${domain}，但未按约定使用的前缀 "${want}"`,
+        ? `表 "${ctx.table.name}" 声明 domain=${domain}，但表名前缀 "${otherDomain[1]}" 属于主题域 ${otherDomain[0]}。请改名或修正 domain`
+        : `表 "${ctx.table.name}" 声明 domain=${domain}，但表名没有以约定前缀 "${want}" 开头。请改名或确认主题域前缀约定`,
       at
     );
   },

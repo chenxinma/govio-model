@@ -1,0 +1,21 @@
+{
+  // 打包用编译配置（prepack → tsc -p tsconfig.build.json）。
+  //
+  // 为什么必须编译成 .js：npx 把包装进 `.../_npx/<hash>/node_modules/govio-model`，
+  // 而 Node 的类型剥离对 node_modules 下的 .ts 直接报 ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING。
+  // 因此分发产物是 .js；源码仍保持 .ts（本地开发继续 `node server/serve.ts`）。
+  //
+  // in-place（outDir = 根目录）而不是 dist/：REPO_ROOT 与 `new URL(..., import.meta.url)`
+  // 都按「源文件相对位置」算（models/、web/dist、config/、skills/、checks.default.yaml），
+  // 平移到 dist/ 会把这些路径全部打偏 —— 所以 .js 落在 .ts 旁边（.gitignore 忽略）。
+  // rewriteRelativeImportExtensions：把 `./project.ts` 写成 `./project.js`，
+  // 这是 allowImportingTsExtensions 在 emit 时的唯一合法搭档（TS 5.7+）。
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": ".",
+    "outDir": ".",
+    "rewriteRelativeImportExtensions": true
+  },
+  "include": ["src/**/*.ts", "server/**/*.ts", "shared/**/*.ts"]
+}

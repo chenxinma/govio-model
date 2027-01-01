@@ -117,7 +117,7 @@ const YAML = "src/semantics/checks.default.yaml";
 // entries 提到模块作用域：§7b 的人判条目一致性校验也要用它
 const entries = [];
 if (!fs.existsSync(YAML)) {
-  ok(false, YAML + " 存在（由 scripts/gen-checks.mjs 生成）");
+  ok(false, YAML + " 存在（由检查清单生成并维护）");
 } else {
   // 行式解析（生成物形状固定，免引 yaml 依赖）
   const y = fs.readFileSync(YAML, "utf8");

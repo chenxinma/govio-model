@@ -1,6 +1,6 @@
 # 什么是 DBML
 
-> 面向 govio-model 的 DBML 入门与速查 · 2026-12-26 · 实测环境：`@dbml/core` 13.1.1（见 `docs/proposal/probes/dbml/`）
+> 面向 govio-model 的 DBML 入门与速查 · 2026-12-26 · 实测环境：`@dbml/core` 13.1.1（契约见 `tests/contracts/`）
 
 **一句话**：DBML（Database Markup Language）是一个开源的**纯文本数据库模式描述语言**——用类似 SQL 但更接近人类阅读习惯的语法写表、字段、索引、关系、枚举，然后由工具把它画成 ER 图、生成文档、或翻译成各方言 DDL。
 
@@ -230,7 +230,7 @@ Project sample {
 }
 ```
 
-实测约束（`docs/proposal/probes/dbml/`、`models/sample/main.dbml` 注释）：
+实测约束（`tests/contracts/dbml-core.test.mjs`、`models/sample/main.dbml` 注释）：
 
 - `use * from` **不传递**：每个文件只能看见自己**直接** import 的表；跨文件引用时，引用方必须自己 import 被引用方。
 - 同一文件被多处 import 不会重复建表。
@@ -258,7 +258,7 @@ govio-model 的 DSL = **DBML v2 + 自定义属性（metadata）**，不是原生
 
 - **唯一合法解析入口**：`src/dsl/parse.ts` 的 `parseModel()` → `Parser.parseDbmlProject()`。
   直接用 `Parser.parse(text, 'dbml')` 是**旧语法**，自定义属性会被语法错误拒掉（见 §5）。
-- **键注册表**：`src/dsl/metadata.ts` 的 `META_KEYS`（54 个键），书写口径速查见 `skills/govio-model/references/dsl-and-metadata.md`。改键先改注册表。
+- **键注册表**：`src/dsl/metadata.ts` 的 `META_KEYS`（54 个键），键位置与允许值速查见 `skills/dbml-authoring/references/syntax-contract.md` §4。改键先改注册表。
 - **值的类型只有三种**：`string` / `number` / `bool`（另允许颜色字面量）。列表、函数依赖、JSON 结构一律**编码成字符串**：
 
 | 键 | 编码 | 例 |
@@ -271,6 +271,7 @@ govio-model 的 DSL = **DBML v2 + 自定义属性（metadata）**，不是原生
 - **位置**：工程级键（`paradigm`、`lifecycle_state`、`owner`…）写 `model.yaml` 的表级可覆盖；表级键（`layer`、`domain`、`source`…）写表头方括号；字段级键（`definition`、`term_id`、`cde`、`sensitivity`…）写字段方括号；关系级键（`cardinality`、`evidence`、`confidence`）写 `Ref:` 行尾。
 - **Star / Vault 键**（`grain`、`additivity`、`scd`…）一期可写但不跑规则（D27/D29 二期占位）。
 - **DDL 出口**：postgres / mysql / oracle 走 `@dbml/core` 原生导出；duckdb / trino 走 emit-from-model（D25），因此模型里不要依赖 DBML 的方言特化写法。
+- **目标方言**：`model.yaml` 写 `targets: [duckdb, trino]`（可多选，允许 postgres / mysql / oracle / duckdb / trino）。`verify:ddl` 只校验这里声明的库；**不写则五种都校验**。不写时 PH-001/002/007 判据降 `unknown`（不猜目标库，D28）。
 
 推荐写法（取自 `models/sample/crm.dbml`）：
 
@@ -365,8 +366,8 @@ const json = JSON.parse(ModelExporter.export(db, "json", { isNormalized: false }
 | 富化与可视化（自定义属性、Note、Metadata 块、颜色） | <https://dbml.dbdiagram.io/syntax/enrichment-visualization/> |
 | JS API（`@dbml/core`） | <https://dbml.dbdiagram.io/js-module/core/> |
 | 源仓库与 issue | <https://github.com/holistics/dbml> |
-| **本仓的书写口径**（键、编码、位置、ref 写法） | `skills/govio-model/references/dsl-and-metadata.md` |
-| 本仓实测取证（门径、诊断、round-trip 缺陷） | `docs/proposal/probes/dbml/README.md` |
+| **本仓的书写口径**（键、编码、位置、ref 写法） | `skills/dbml-authoring/references/syntax-contract.md` |
+| 本仓实测取证（门径、诊断、round-trip 缺陷） | `tests/contracts/dbml-core.test.mjs` |
 | 为什么选 DBML 而非画布/纯 DDL | `docs/proposal/2026-12-12-govio-model-spec.md` §4 / §1.1（D9、D3） |
 | 示例模型工程 | `models/sample/`（多文件）、`models/crm/`（逆向产物） |
 

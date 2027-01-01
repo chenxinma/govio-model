@@ -35,12 +35,16 @@ test("按项目隔离 session 目录并回放历史", () => {
         type: "message", id: "3", parentId: "2", timestamp: "t",
         message: {
           role: "assistant",
-          content: [{ type: "thinking", thinking: "不该出现" }, { type: "text", text: "好的" }],
+          content: [
+            { type: "thinking", thinking: "先想一下" },
+            { type: "text", text: "好的" },
+            { type: "toolCall", id: "c1", name: "govio_upsert_table", arguments: { table: { name: "customer" } } },
+          ],
         },
       },
       {
         type: "message", id: "4", parentId: "3", timestamp: "t",
-        message: { role: "toolResult", toolName: "govio_upsert_table", content: [{ type: "text", text: "ok" }] },
+        message: { role: "toolResult", toolCallId: "c1", toolName: "govio_upsert_table", content: [{ type: "text", text: "ok" }] },
       },
       {
         type: "message", id: "5", parentId: "4", timestamp: "t",
@@ -49,10 +53,12 @@ test("按项目隔离 session 目录并回放历史", () => {
     ];
     writeFileSync(join(sessDir, "a.jsonl"), lines.map((l) => JSON.stringify(l)).join("\n") + "\n", "utf8");
 
+    // thinking 与工具入参都要回放：重连后 chat 的「已处理」折叠组才有内容可展开
     assert.deepEqual(loadProjectHistory(project), [
       { kind: "user", text: "建一张客户表" },
+      { kind: "thinking", text: "先想一下" },
       { kind: "assistant", text: "好的" },
-      { kind: "tool", name: "govio_upsert_table", status: "success" },
+      { kind: "tool", name: "govio_upsert_table", status: "success", args: { table: { name: "customer" } } },
       { kind: "tool", name: "read", status: "failure" },
     ]);
 

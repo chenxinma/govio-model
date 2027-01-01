@@ -23,9 +23,9 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CANVAS_VIEWS, anchorOfTable, groupOf, sortGroups, tableAtLine, viewLayout } from "../../../shared/canvas.ts";
-import { basename } from "../path.ts";
+import { CANVAS_VIEWS, TABLE_HANDLE_IDS, anchorOfTable, groupOf, refEdgeHandles, sortGroups, tableAtLine, viewLayout } from "../../../shared/canvas.ts";
 import { SEVERITY_LETTER, worstSeverity } from "../severity.ts";
+import { FindingRow } from "./FindingRow.tsx";
 import { useStore } from "../store.ts";
 import { FIRST_TABLE_PROMPT, SAMPLE_PROMPTS } from "../prompts.ts";
 import type { TableJson } from "../../../src/dsl/parse.ts";
@@ -125,9 +125,13 @@ function TableNode({ data }: NodeProps) {
     <div className={`table-card${d.active ? " table-card-active" : ""}`}>
       {/* xyflow 的边必须锚在节点 handle 上：没有 handle 边根本不渲染。
           左 target / 右 source：与 dagre LR 布局、smoothstep 水平连线一致；
-          视觉 handle 在 CSS 里隐藏，只作锚点。 */}
-      <Handle type="target" position={Position.Left} className="table-handle" isConnectable={false} />
-      <Handle type="source" position={Position.Right} className="table-handle" isConnectable={false} />
+          顶部 target 只给自表关联用（right→top 绕出卡片，不横穿自身）。
+          handle 一律带 id —— 有第二个 target 后，缺省 id 的边会取「该类型第一个」，
+          普通边必须显式写 target-left，否则会被顶部锚点抢走。id 取自 TABLE_HANDLE_IDS，
+          与 refEdgeHandles() 同源，不会漂。视觉 handle 在 CSS 里隐藏，只作锚点。 */}
+      <Handle type="target" position={Position.Left} id={TABLE_HANDLE_IDS.targetLeft} className="table-handle" isConnectable={false} />
+      <Handle type="source" position={Position.Right} id={TABLE_HANDLE_IDS.source} className="table-handle" isConnectable={false} />
+      <Handle type="target" position={Position.Top} id={TABLE_HANDLE_IDS.targetTop} className="table-handle" isConnectable={false} />
       <div className="table-card-head">
         <span
           className="table-card-name"
@@ -305,7 +309,8 @@ export function CanvasPane() {
       const source = `table:${from?.tableName ?? ""}`;
       const target = `table:${to?.tableName ?? ""}`;
       if (tableIds.has(source) && tableIds.has(target)) {
-        outEdges.push({ id: `ref:${i}`, source, target, type: "smoothstep" });
+        // 端点选择走 shared/canvas.ts 的纯函数（自表关联 right→top，普通 right→left）
+        outEdges.push({ id: `ref:${i}`, source, target, type: "smoothstep", ...refEdgeHandles(source, target) });
       }
     });
 
@@ -457,23 +462,13 @@ export function CanvasPane() {
             {shown.length > 0 ? (
               <div className="parse-error-list">
                 {shown.map((f, i) => (
-                  <button
+                  <FindingRow
                     key={`${f.path}:${f.line}:${f.column}:${f.code}:${i}`}
-                    type="button"
-                    className="parse-error-row"
-                    onClick={() =>
+                    finding={f}
+                    onLocate={() =>
                       requestLocate({ path: f.path, line: f.line, column: f.column })
                     }
-                  >
-                    <span className={`sev-badge sev-${f.severity}`}>
-                      {SEVERITY_LETTER[f.severity]}
-                    </span>
-                    <span className="finding-code">{f.code}</span>
-                    <span className="finding-message">{f.message}</span>
-                    <span className="finding-line t-caption">
-                      {basename(f.path)}:{f.line}:{f.column}
-                    </span>
-                  </button>
+                  />
                 ))}
               </div>
             ) : (

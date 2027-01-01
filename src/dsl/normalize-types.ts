@@ -14,8 +14,8 @@
  * **枚举保护**：DBML 的 `Enum` 是自定义类型，引用处大小写敏感；若字段类型名命中模型里
  * 声明过的 Enum（不区分大小写），保留原样不改，否则会把引用改断。
  */
-import { toRelativePath } from "./parse.ts";
-import type { DbmlFilepath, ModelJson } from "./parse.ts";
+import { createSourcePathContext, normalizeSourcePath, sourcePathFromToken } from "./parse.ts";
+import type { DbmlFilepath, ModelJson, SourcePathContext } from "./parse.ts";
 import type { TypeRewrite } from "./types.ts";
 
 /** database 对象里我们用到的字段（@dbml/core 未导出类型，故就地声明最小形状） */
@@ -51,8 +51,10 @@ export function collectEnumNames(json: ModelJson | undefined): Set<string> {
 }
 
 export interface NormalizeOptions {
-  /** 字段无 token 时使用的兜底路径 */
+  /** 字段无 token 时使用的兜底路径；与源 token 同一键空间 */
   fallbackPath?: string;
+  /** 显式入口路径上下文；缺省从 fallbackPath 建立 */
+  pathContext?: SourcePathContext;
   /** 额外视为「不可改写」的类型名（小写），如企业自定义域类型 */
   preserve?: Iterable<string>;
 }
@@ -79,6 +81,8 @@ export function normalizeTypes(
   const preserved = new Set<string>();
   const enums = collectEnumNames(json);
   const extraPreserve = new Set([...(opts.preserve ?? [])].map((s) => s.toLowerCase()));
+  const fallbackPath = normalizeSourcePath(opts.fallbackPath ?? "<unknown>");
+  const context = opts.pathContext ?? createSourcePathContext(fallbackPath);
 
   if (!isRecord(database)) return { rewrites, preserved: [] };
   const db = database as DbDatabase;
@@ -105,7 +109,7 @@ export function normalizeTypes(
         const fieldName = typeof field?.name === "string" ? field.name : "<unknown>";
         const start = field?.token?.start;
         rewrites.push({
-          path: toRelativePath(field?.token?.filepath, opts.fallbackPath ?? "<unknown>"),
+          path: sourcePathFromToken(field?.token?.filepath, fallbackPath, context),
           table: tableName,
           field: fieldName,
           before,

@@ -63,12 +63,12 @@ export const META_KEYS: readonly MetaKeyDef[] = [
   { key: "layer", targets: ["table"], valueType: "enum", allowed: ["source", "vault", "mart"], commits: ["C3"], phase: 1, doc: "分层：贴源 / Vault 集成 / 集市" },
   { key: "domain", targets: ["table"], valueType: "string", commits: ["C1"], phase: 1, doc: "主题域名，用于分组、覆盖矩阵与 CODEOWNERS 路径" },
   { key: "kind", targets: ["table"], valueType: "enum", allowed: ["entity", "fact", "dimension", "hub", "link", "satellite", "pit", "bridge", "code"], commits: ["C3"], phase: 1, doc: "范式构件类型（fact/dimension/hub/link/satellite/pit/bridge 为二期档位）" },
-  { key: "business_process", targets: ["table"], valueType: "string", commits: ["C1"], phase: 1, doc: "业务流程清单 ID（T1 素材），覆盖矩阵的行" },
+  { key: "business_process", targets: ["table"], valueType: "string", commits: ["C1"], phase: 1, doc: "所属业务过程 ID（用于覆盖矩阵）" },
   { key: "grain", targets: ["table"], valueType: "string", commits: ["C3"], phase: 2, paradigm: ["star"], doc: "粒度：一行 = 什么（Star 必检，缺失 = error）" },
   { key: "fact_type", targets: ["table"], valueType: "enum", allowed: ["transaction", "periodic_snapshot", "accumulating_snapshot"], commits: ["C3"], phase: 2, paradigm: ["star"], doc: "事实表三型" },
   { key: "hierarchy", targets: ["table", "field"], valueType: "list", separator: ">", commits: ["C3"], phase: 2, paradigm: ["star"], doc: "层级列表（细 → 粗），可上钻路径的一等键" },
   { key: "measure", targets: ["field"], valueType: "bool", commits: ["C3"], phase: 2, paradigm: ["star"], doc: "是否度量列" },
-  { key: "additivity", targets: ["field"], valueType: "enum", allowed: ["additive", "semi_additive", "non_additive"], commits: ["C3"], phase: 2, paradigm: ["star"], doc: "可加性（I1 交给 caliber 的判据）" },
+  { key: "additivity", targets: ["field"], valueType: "enum", allowed: ["additive", "semi_additive", "non_additive"], commits: ["C3"], phase: 2, paradigm: ["star"], doc: "可加性（度量能否按维度直接累加）" },
   { key: "not_additive_over", targets: ["field"], valueType: "list", separator: ",", commits: ["C3"], phase: 2, paradigm: ["star"], doc: "半可加度量不可累加的维度" },
   { key: "degenerate", targets: ["field"], valueType: "bool", commits: ["C3"], phase: 2, paradigm: ["star"], doc: "退化维" },
   { key: "junk", targets: ["field", "table"], valueType: "bool", commits: ["C3"], phase: 2, paradigm: ["star"], doc: "junk 维" },
@@ -78,7 +78,7 @@ export const META_KEYS: readonly MetaKeyDef[] = [
   { key: "bk", targets: ["field"], valueType: "bool", commits: ["C3"], phase: 2, paradigm: ["datavault"], doc: "Vault 业务键" },
   { key: "sys", targets: ["field"], valueType: "bool", commits: ["C3"], phase: 2, paradigm: ["datavault"], doc: "Vault 系统列（load_dts/hashdiff/record source 等）" },
   { key: "hub", targets: ["table"], valueType: "string", commits: ["C3"], phase: 2, paradigm: ["datavault"], doc: "Satellite 归属的 Hub 名 / Link 连接的 Hub" },
-  { key: "dependencies", targets: ["table"], valueType: "fdList", commits: ["C3"], phase: 1, paradigm: ["3nf"], doc: "函数依赖列表（determinant>dependent，多条用逗号）；未声明则 N3-002/003 降 unknown" },
+  { key: "dependencies", targets: ["table"], valueType: "fdList", commits: ["C3"], phase: 1, paradigm: ["3nf"], doc: "字段依赖列表（决定字段>被决定字段，多条用逗号）；未声明则依赖检查标为待确认" },
   { key: "cardinality", targets: ["ref"], valueType: "enum", allowed: ["1:1", "1:N", "M:N", "unknown"], commits: ["C3"], phase: 1, doc: "关系基数；**逆向一律 unknown**（D8），人工确认后才升级" },
   { key: "optional", targets: ["ref"], valueType: "bool", commits: ["C3"], phase: 1, doc: "关系是否可选" },
   { key: "evidence", targets: ["ref", "table"], valueType: "string", commits: ["C3"], phase: 1, doc: "证据来源：graph:RELATES_TO / explore:overlap=0.83 / name:similarity=0.91 / human" },
@@ -88,9 +88,9 @@ export const META_KEYS: readonly MetaKeyDef[] = [
 
   // ---- §4.2 语义与标准（C2）----
   { key: "definition", targets: ["table", "field"], valueType: "string", commits: ["C2"], phase: 1, doc: "唯一定义（ISO 11179-4 风格：对象类 + 特性 + 表示）" },
-  { key: "term_id", targets: ["table", "field"], valueType: "string", commits: ["C2"], phase: 1, doc: "业务术语表 ID（T2 素材 / TDS 标准），术语挂接率的分母" },
+  { key: "term_id", targets: ["table", "field"], valueType: "string", commits: ["C2"], phase: 1, doc: "业务术语表 ID（术语挂接率的分母）" },
   { key: "synonyms", targets: ["table", "field"], valueType: "list", separator: ",", commits: ["C2"], phase: 1, doc: "同义词/别名，治「订单量 vs 订单数」类命中失败" },
-  { key: "standard", targets: ["field"], valueType: "string", commits: ["C2"], phase: 1, doc: "数据标准 ID（**只能引用 TDS 标准，不得在模型里新建**，D21）" },
+  { key: "standard", targets: ["field"], valueType: "string", commits: ["C2"], phase: 1, doc: "数据标准 ID（只能引用 TDS 里的标准，不能在模型里新建）" },
   { key: "metric_code", targets: ["field"], valueType: "string", commits: ["C2"], phase: 1, doc: "govio 指标 code，口径落模" },
   { key: "code_set", targets: ["field"], valueType: "string", commits: ["C2"], phase: 1, doc: "码值域 ID，枚举来源唯一性" },
   { key: "allowed_values", targets: ["field"], valueType: "list", separator: ",", commits: ["C2"], phase: 1, doc: "码值列的允许值（GL-008：未挂 code_set 时应直接列出）" },
@@ -105,7 +105,7 @@ export const META_KEYS: readonly MetaKeyDef[] = [
   { key: "sensitivity", targets: ["field"], valueType: "string", commits: ["C4"], phase: 1, doc: "分级分类（GB/T 43697-2024 风格：级别 + 是否个人信息）" },
   { key: "masking", targets: ["field"], valueType: "string", commits: ["C4"], phase: 1, doc: "脱敏说明（GV-009：个人信息缺脱敏或保留期 = error）" },
   { key: "retention", targets: ["table", "field"], valueType: "string", commits: ["C4"], phase: 1, doc: "保留期与销毁策略" },
-  { key: "dq_rules", targets: ["table", "field"], valueType: "json", commits: ["C4"], phase: 1, doc: "质量规则意图声明（一期只声明与校验映射，**不执行**，执行在 TDS，D18）" },
+  { key: "dq_rules", targets: ["table", "field"], valueType: "json", commits: ["C4"], phase: 1, doc: "质量规则意图声明（当前只声明与校验映射，不执行；执行在 TDS）" },
   { key: "tds_rule_id", targets: ["table", "field"], valueType: "string", commits: ["C4"], phase: 1, doc: "对应 TDS 已建规则的 ID（DQ-005 drift 比对用）" },
   { key: "known_issue", targets: ["table", "field"], valueType: "string", commits: ["C4"], phase: 1, doc: "已知质量问题标注（DQ-010：长期不合格却未标注 = info）" },
   { key: "update_frequency", targets: ["table"], valueType: "string", commits: ["C4"], phase: 1, doc: "更新频率（ODCS slaProperties 对齐）" },
@@ -114,7 +114,7 @@ export const META_KEYS: readonly MetaKeyDef[] = [
   { key: "timezone", targets: ["field"], valueType: "string", commits: ["C3"], phase: 1, doc: "时间列的时区语义或 UTC 约定（PH-008）" },
   { key: "charset", targets: ["table", "field"], valueType: "string", commits: ["C3"], phase: 1, doc: "字符集（PH-007：跨库迁移到 MySQL/Oracle 时未声明 = info）" },
   { key: "collation", targets: ["table", "field"], valueType: "string", commits: ["C3"], phase: 1, doc: "排序规则（与 charset 同属 PH-007 的声明）" },
-  { key: "requirement_refs", targets: ["table", "field"], valueType: "json", commits: ["C5"], phase: 1, doc: "需求 ID（追溯矩阵；CV-004 孤儿元素判据）" },
+  { key: "requirement_refs", targets: ["table", "field"], valueType: "json", commits: ["C5"], phase: 1, doc: "需求 ID 列表（用于需求追溯）" },
   { key: "lifecycle_state", targets: ["project", "table"], valueType: "enum", allowed: ["draft", "in_review", "approved", "published", "retired"], commits: ["C5"], phase: 1, doc: "生命周期状态；**定稿需门槛通过 + PR 批准**（GV-012）" },
   { key: "change_set", targets: ["project", "table"], valueType: "string", commits: ["C5"], phase: 1, doc: "变更单号（GV-013：published 后被改却无变更单 = error）" },
 ];
@@ -243,14 +243,14 @@ export function validateMetadata(input: ValidateMetaInput): Finding[] {
 
     if (!def) {
       push("META-001", "warn",
-        `${input.subject} 的 metadata 键 "${key}" 未在 §4 注册表中（未知键不静默丢弃；若是拼写错误请改正，若确需新键请先扩注册表）`);
+        `${input.subject} 的键 "${key}" 不在允许的治理属性清单里。若是拼写有误请改正；若确需新键，请先补充到 metadata 注册表`);
       continue;
     }
 
     // 位置校验
     if (!def.targets.includes(input.target)) {
       push("META-002", "error",
-        `${input.subject} 上的 "${key}" 位置非法：只能用于 ${def.targets.join("/")}，当前是 ${input.target}`);
+        `${input.subject} 上的 "${key}" 放错位置了：只能用于 ${def.targets.join("/")}，当前对象是 ${input.target}`);
       continue;
     }
 
@@ -262,12 +262,12 @@ export function validateMetadata(input: ValidateMetaInput): Finding[] {
         : "string";
     if (nativeType && nativeType !== expectNative) {
       push("META-003", "error",
-        `${input.subject} 的 "${key}" 值类型应为 ${expectNative}，实际是 ${nativeType}`);
+        `${input.subject} 的 "${key}" 值类型应为 ${expectNative}，实际是 ${nativeType}。DBML 自定义属性只接受 string/number/bool`);
       continue;
     }
 
     if (raw === undefined || raw === "") {
-      push("META-004", "warn", `${input.subject} 的 "${key}" 值为空`);
+      push("META-004", "warn", `${input.subject} 的 "${key}" 值为空，请填写内容或删掉这个键`);
       continue;
     }
 
@@ -276,7 +276,7 @@ export function validateMetadata(input: ValidateMetaInput): Finding[] {
       const v = String(raw);
       if (!def.allowed.includes(v)) {
         push("META-005", "error",
-          `${input.subject} 的 "${key}" 取值 "${v}" 不在允许清单 [${def.allowed.join(" | ")}]`);
+          `${input.subject} 的 "${key}" 取值 "${v}" 不在允许范围 [${def.allowed.join(" | ")}] 内`);
         continue;
       }
     }
@@ -285,7 +285,7 @@ export function validateMetadata(input: ValidateMetaInput): Finding[] {
     if (def.key === "confidence") {
       const n = typeof raw === "number" ? raw : Number(raw);
       if (!Number.isFinite(n) || n < 0 || n > 1)
-        push("META-006", "error", `${input.subject} 的 confidence 应在 0–1，实际是 ${String(raw)}`);
+        push("META-006", "error", `${input.subject} 的 confidence 应在 0 到 1 之间，实际是 ${String(raw)}`);
     }
 
     // 解码（失败不抛，报 warn）
@@ -295,7 +295,7 @@ export function validateMetadata(input: ValidateMetaInput): Finding[] {
     // 二期占位键：一期不校验，但提示一句，避免以为已生效
     if (def.phase === 2) {
       push("META-008", "info",
-        `${input.subject} 的 "${key}" 属 ${def.paradigm?.join("/") ?? "二期"} 档位键，一期只登记不校验（D27/D29），二期启用后生效`);
+        `${input.subject} 的 "${key}" 属 ${def.paradigm?.join("/") ?? "二期"} 档位键，当前只登记不校验，二期启用后生效`);
     }
   }
   return out;

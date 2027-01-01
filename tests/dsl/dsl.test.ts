@@ -11,7 +11,9 @@ import { ModelExporter, importer } from "@dbml/core";
 
 import { errorToFindings, diagToFinding, SYNTAX_CODE_PREFIX } from "../../src/dsl/diags.ts";
 import { normalizeTypes, collectEnumNames } from "../../src/dsl/normalize-types.ts";
-import { parseModel, parseSingle, resolveUse, toRelativePath } from "../../src/dsl/parse.ts";
+import { resolve } from "node:path";
+import { collectSources, parseModel, parseSingle, resolveUse, toRelativePath } from "../../src/dsl/parse.ts";
+import { buildPositions } from "../../src/dsl/positions.ts";
 import { compareFindings, toPrComment } from "../../src/dsl/types.ts";
 import type { Finding } from "../../src/dsl/types.ts";
 
@@ -29,6 +31,23 @@ describe("parseModel：真实路径与工程解析（F3）", () => {
     const t = r.json!.schemas![0].tables!.find((x) => x.name === "customer")!;
     assert.equal(toRelativePath(t.metadata!.layer.token!.filepath), ENTRY);
     assert.equal(typeof t.metadata!.layer.token!.start!.line, "number");
+  });
+
+  it("源路径还原保留 Windows 盘符，并用显式入口区分两种 root=/", () => {
+    assert.equal(toRelativePath({ root: "D:/", segments: ["work", "a.dbml"] }), "D:/work/a.dbml");
+    assert.equal(toRelativePath({ root: "/", segments: ["models", "a.dbml"] }, "<unknown>"), "models/a.dbml");
+    assert.equal(toRelativePath({ root: "/", segments: ["work", "a.dbml"] }, "/work/main.dbml"), "/work/a.dbml");
+  });
+
+  it("绝对入口路径下位置索引的 path 与源文件列表一致（Windows 盘符不丢失）", () => {
+    const absEntry = resolve("models/sample/main.dbml").split("\\").join("/");
+    const sources = collectSources(absEntry);
+    const parsed = parseModel(sources, absEntry);
+    assert.equal(parsed.ok, true, parsed.findings.map((f) => f.message).join("\n"));
+    const positions = buildPositions(parsed.database, absEntry);
+    const p = positions.table("customer");
+    assert.ok(p, "应有 customer 表位置");
+    assert.ok(sources.some((s) => s.path === p.path), `位置路径 ${p.path} 应命中源文件列表`);
   });
 
   it("metadata 值与类型正确读出（string/bool/number 三种，A6-7）", () => {

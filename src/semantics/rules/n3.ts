@@ -34,7 +34,7 @@ const N3001: RuleDefinition = {
   run: (ctx: TableCtx) => {
     if (candidateKeyNames(ctx.table).length > 0) return ok();
     return violation(
-      `表 "${ctx.table.name}" 既无主键（pk）也无候选键声明（unique）—— 无声明键的实体无法判 1NF/3NF，也无法保证行唯一性`,
+      `表 "${ctx.table.name}" 没有声明主键（pk）或唯一约束（unique）。请加上主键，如 id bigint [pk, increment]，否则无法保证一行唯一`,
       tableAt(ctx, ctx.table.name)
     );
   },
@@ -58,8 +58,8 @@ const N3002: RuleDefinition = {
       .filter((fd) => fd.dependents.some((d) => !pkSet.has(d)))
       .map((fd) => violation(
         `表 "${ctx.table.name}" 的复合键 (${pk.join("+")}) 存在部分依赖：${fd.raw} —— ` +
-        `(${fd.determinant.join("+")}) 只是键的一部分却决定了非键属性 [${fd.dependents.filter((d) => !pkSet.has(d)).join(", ")}]，` +
-        `应拆表（2NF）`,
+        `(${fd.determinant.join("+")}) 只是键的一部分，却决定了 [${fd.dependents.filter((d) => !pkSet.has(d)).join(", ")}]。` +
+        `请把这些字段拆到只依赖该键的独立表里`,
         at
       )));
   },
@@ -80,8 +80,9 @@ const N3003: RuleDefinition = {
       .filter((fd) => fd.determinant.length > 0 && fd.determinant.every((d) => !pkSet.has(d)))
       .filter((fd) => fd.dependents.some((d) => !pkSet.has(d)))
       .map((fd) => violation(
-        `表 "${ctx.table.name}" 存在传递依赖：${fd.raw} —— 非键属性 (${fd.determinant.join("+")}) 决定了非键属性 ` +
-        `[${fd.dependents.filter((d) => !pkSet.has(d)).join(", ")}]；应拆表，或用 derived 明确冗余口径（3NF）`,
+        `表 "${ctx.table.name}" 存在传递依赖：${fd.raw} —— 非主键字段 (${fd.determinant.join("+")}) 决定了 ` +
+        `[${fd.dependents.filter((d) => !pkSet.has(d)).join(", ")}]。请二选一：拆表把字段放到它真正依赖的表里，` +
+        `或在列上写 derived 说明保留冗余的理由`,
         at
       )));
   },
@@ -97,9 +98,9 @@ const N3014: RuleDefinition = {
     if (nonKey.length < min) return ok();
     if (fdsOf(ctx.table) !== undefined) return ok();
     return unknown(
-      `表 "${ctx.table.name}" 有 ${nonKey.length} 个非键属性但未声明 dependencies —— 函数依赖无处自动获取（R7），` +
-      `N3-002（部分依赖）/ N3-003（传递依赖）/ N3-010（冗余列）因此无法判定，降 unknown 进人工确认清单。` +
-      `补 dependencies: "determinant>dependent" 后即可自动判定`,
+      `表 "${ctx.table.name}" 有 ${nonKey.length} 个非主键字段，但没写字段依赖关系（dependencies），` +
+      `无法自动判断部分依赖、传递依赖与冗余列。若需要自动检查，请在表头补：` +
+      `dependencies: "product_id>product_name,order_id+line_no>quantity"`,
       tableAt(ctx, ctx.table.name)
     );
   },
@@ -122,7 +123,7 @@ const N3005: RuleDefinition = {
       }
       if (c.hits.length > 1) {
         bad.push(
-          `表名 "${side.table}" 在 ${c.hits.map((h) => h.schema).sort().join(" / ")} 中重复出现，FK 目标不唯一（悬空）`
+          `表名 "${side.table}" 在多个 schema 重复出现（${c.hits.map((h) => h.schema).sort().join(" / ")}），外键目标不唯一`
         );
         continue;
       }
@@ -132,7 +133,10 @@ const N3005: RuleDefinition = {
       }
     }
     if (bad.length === 0) return ok();
-    return violation(`FK 悬空：${bad.join("；")}`, refAt(ctx, ctx.index));
+    return violation(
+      `外键目标不存在或不唯一：${bad.join("；")}。请检查表名/列名拼写；跨文件时当前文件要直接写 use * from './目标文件.dbml'（use 不会自动传递）`,
+      refAt(ctx, ctx.index)
+    );
   },
 };
 
@@ -156,9 +160,8 @@ const N3006: RuleDefinition = {
       const bn = baseType(b.type.type_name);
       if (an === bn && (a.type.args ?? "") === (b.type.args ?? "")) return;
       results.push(violation(
-        `FK 类型不一致：${sides.one!.table}.${oneField} 是 ${a.type.type_name}，` +
-        `${sides.many!.table}.${manyField} 是 ${b.type.type_name} —— ` +
-        `类型/长度不同会让连接走隐式转换、索引失效（两边必须完全一致）`,
+        `外键两端类型不一致：${sides.one!.table}.${oneField} 是 ${a.type.type_name}，` +
+        `${sides.many!.table}.${manyField} 是 ${b.type.type_name}。两边必须完全一致，否则连接时会发生隐式转换、用不上索引`,
         at
       ));
     });
@@ -181,8 +184,8 @@ const N3007: RuleDefinition = {
       // 定位到该分量里序号最小的那条 ref（确定性：refs 顺序即解析顺序）
       const anchorRef = edges.find((e) => set.has(e.from) && set.has(e.to) && e.from !== e.to);
       results.push(violation(
-        `FK 成环：${comp.join(" → ")}（循环依赖）—— 建表/删表顺序无法确定，装载与迁移会互相阻塞；` +
-        `应拆中间表或在应用层解耦（自引用不算环）`,
+        `外键形成循环引用：${comp.join(" → ")}。建表/删表顺序无法确定，装载会互相阻塞；` +
+        `请拆出中间表或去掉其中一条非必要关系（自引用不算环）`,
         anchorRef ? refAt(ctx, anchorRef.index) : modelAt(ctx)
       ));
     }
@@ -211,8 +214,8 @@ const N3008: RuleDefinition = {
       (ctx.ref.note ?? "").trim().length > 0;
     if (declared) return ok();
     return violation(
-      `自引用关系 ${a}.${s.one!.fields.join("+")} ↔ ${a}.${s.many!.fields.join("+")} 未声明层级或终止条件 —— ` +
-      `递归查询无法确定上钻路径、也无法确定终止（请加表级 hierarchy 声明或 Ref 的 note 写明层级/终止）`,
+      `自引用关系 ${a}.${s.one!.fields.join("+")} ↔ ${a}.${s.many!.fields.join("+")} 没有说明层级或终止条件。` +
+      `请在表头加 hierarchy，或在 Ref 行尾用 note 写明层级/根节点`,
       refAt(ctx, ctx.index)
     );
   },
@@ -229,8 +232,8 @@ const N3009: RuleDefinition = {
     ) ?? false;
     if (related) return ok();
     return violation(
-      `表 "${ctx.table.name}" 既无任何关系（无 ref 进/出）也不归属任何业务过程（business_process）—— ` +
-      `孤立实体既无法判范式归属，也会让业务过程覆盖率失真（若确为独立维度/码表，请声明 business_process）`,
+      `表 "${ctx.table.name}" 既没有和其他表建立关系，也不属于任何业务过程（business_process）。` +
+      `请补 Ref 关系，或在表头声明 business_process（独立维度/码表也请声明）`,
       tableAt(ctx, ctx.table.name)
     );
   },
@@ -256,8 +259,8 @@ const N3010: RuleDefinition = {
         if (!f) continue; // 同名不存在的列由 N3-013 之外的 META/DSL 层管
         if (metaStr(f.metadata, "derived") !== undefined) continue;
         results.push(violation(
-          `${ctx.table.name}.${dep} 可由 (${fd.determinant.join("+")}) 推导（dependencies: ${fd.raw}）` +
-          `但未声明 derived 公式 —— 冗余列同步会漂移；要么去掉该列，要么用 derived 记录口径`,
+          `${ctx.table.name}.${dep} 可以由 (${fd.determinant.join("+")}) 推导（dependencies: ${fd.raw}），` +
+          `但没有写 derived 说明。请删掉这列，或在列上补 derived 公式`,
           fieldAt(ctx, ctx.table.name, dep)
         ));
       }
@@ -274,8 +277,8 @@ const N3011: RuleDefinition = {
     const s = refSides(ctx.ref);
     if (!s.manyToMany) return ok();
     return violation(
-      `M:N 关系直接用了 \`<>\`：${s.one?.table}.${s.one?.fields.join("+")} ↔ ${s.many?.table}.${s.many?.fields.join("+")} —— ` +
-      `多对多必须落成关联表（两个 FK + 复合唯一/PK），裸 M:N 在关系库里表达不出来`,
+      `多对多关系不能直接用 \`<>\`：${s.one?.table}.${s.one?.fields.join("+")} ↔ ${s.many?.table}.${s.many?.fields.join("+")}。` +
+      `请建一张关联表（两个外键 + 组合主键/唯一约束），再分别建两条 Ref`,
       refAt(ctx, ctx.index)
     );
   },
@@ -304,8 +307,8 @@ const N3012: RuleDefinition = {
     const covered = [...fkNames].every((n) => pkSet.has(n) || fieldByName(t, n)?.unique === true);
     if (covered) return ok();
     return violation(
-      `关联表 "${t.name}" 的两个 FK (${[...fkNames].sort().join("+")}) 组合无 PK/unique —— ` +
-      `同一对父实体可被重复插入，关联会重复；请把两个 FK 设为复合 PK 或加组合唯一约束`,
+      `关联表 "${t.name}" 的两个外键 (${[...fkNames].sort().join("+")}) 没有组合主键/唯一约束，同一对记录可以被重复插入。` +
+      `请在 indexes 里把这两列设为 (${[...fkNames].sort().join(", ")}) [pk] 或 [unique]`,
       tableAt(ctx, t.name)
     );
   },
@@ -326,8 +329,8 @@ const N3013: RuleDefinition = {
       .filter((fd) => fd.determinant.length > 0 && fd.determinant.every((d) => !pkSet.has(d)))
       .filter((fd) => fd.dependents.some((d) => pkSet.has(d)))
       .map((fd) => violation(
-        `表 "${ctx.table.name}" 声明的主键 (${[...pkSet].sort().join("+")}) 被其他属性决定：${fd.raw} —— ` +
-        `键不可能是候选键（它自己由 (${fd.determinant.join("+")}) 决定），声明的键与 FD 冲突`,
+        `表 "${ctx.table.name}" 声明的主键 (${[...pkSet].sort().join("+")}) 被其他字段决定（${fd.raw}）。` +
+        `这说明该键不唯一，或 dependencies 写反了；请检查依赖声明或调整主键`,
         at
       )));
   },

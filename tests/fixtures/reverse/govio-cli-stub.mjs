@@ -68,11 +68,11 @@ function filterBySql(rows, sql) {
     inList === undefined
       ? undefined
       : inList.split(",").map((s) => s.trim().replace(/^'+|'+$/g, "").replace(/''/g, "'"));
-  return rows.filter(
-    (r) =>
-      (schema === undefined || String(r.TABLE_SCHEMA) === schema) &&
-      (tables === undefined || tables.includes(String(r.TABLE_NAME)))
-  );
+  return rows.filter((r) => {
+    const s = r.TABLE_SCHEMA ?? r.table_schema;
+    const t = r.TABLE_NAME ?? r.table_name;
+    return (schema === undefined || String(s) === schema) && (tables === undefined || tables.includes(String(t)));
+  });
 }
 
 const schemaOf = (rows) =>

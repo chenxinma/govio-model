@@ -38,7 +38,8 @@ const PH001: RuleDefinition = {
     const targets = targetsOf(ctx);
     if (targets === undefined)
       return unknown(
-        "未声明目标方言（model.yaml 的 targets）—— 无法判断 trino 不支持的构造（PK/FK/UNIQUE/ENUM/INDEX/identity）是否会触发",
+        "未声明目标方言（model.yaml 的 targets），无法检查 Trino 等方言的兼容性。" +
+        "请补上目标方言，例如 targets: [postgres, duckdb]",
         modelAt(ctx)
       );
     if (!targets.includes("trino")) return ok();
@@ -51,7 +52,7 @@ const PH001: RuleDefinition = {
     const enums = records.filter((r) => r.kind === "enum");
     for (const e of enums)
       results.push(violation(
-        `目标方言含 trino：枚举 ${e.columns[0]} 无原生类型，降 VARCHAR，取值清单转「Trino 逻辑约束」`,
+        `目标方言含 Trino：枚举 ${e.columns[0]} 没有原生类型，会被降级为 VARCHAR，取值清单转入说明书的「Trino 逻辑约束」`,
         modelAt(ctx)
       ));
     const byTable = new Map<string, typeof records>();
@@ -69,7 +70,7 @@ const PH001: RuleDefinition = {
         .sort();
       const table = list[0]!.table;
       results.push(violation(
-        `目标方言含 trino：${table} 的 ${parts.join("、")} 不落地，降级为逻辑约束（DDL 无法强制，见说明书「Trino 逻辑约束」清单）`,
+        `目标方言含 Trino：表 ${table} 的 ${parts.join("、")} 不会真正落库，会降级为逻辑约束（DDL 不强制，详见说明书「Trino 逻辑约束」）`,
         tableAt(ctx, table)
       ));
     }
@@ -87,8 +88,8 @@ const PH002: RuleDefinition = {
     if (!targets.includes("duckdb")) return ok();
     if (ctx.field.increment !== true) return ok();
     return violation(
-      `DuckDB 无 identity：${ctx.table.name}.${ctx.field.name} 的 increment 将被改写为 ` +
-      `CREATE SEQUENCE + DEFAULT nextval()（迁移脚本要知道序列名为 ${ctx.table.name}_${ctx.field.name}_seq）`,
+      `DuckDB 不支持自增列：${ctx.table.name}.${ctx.field.name} 的 increment 会被导出为 ` +
+      `CREATE SEQUENCE + DEFAULT nextval()（序列名 ${ctx.table.name}_${ctx.field.name}_seq）`,
       fieldAt(ctx, ctx.table.name, ctx.field.name)
     );
   },
@@ -109,7 +110,7 @@ const PH003: RuleDefinition = {
     if (missing.length === 0) return ok();
     return violation(
       `${ctx.table.name} 的高频查询/连接列 ${missing.join(", ")} 没有索引（已声明的键/索引：` +
-      `${[...indexed].sort().join(", ") || "无"}）—— 大表上会退化为全表扫描`,
+      `${[...indexed].sort().join(", ") || "无"}）。大表上会退化为全表扫描，请在 indexes 里补索引`,
       tableAt(ctx, ctx.table.name)
     );
   },
@@ -127,8 +128,8 @@ const PH004: RuleDefinition = {
     if (stats.rows < threshold) return ok();
     if (metaStr(ctx.table.metadata, "partition_by") !== undefined) return ok();
     return violation(
-      `${ctx.table.name} 的行数量级约 ${stats.rows}（阈值 ${threshold}）却没有 partition_by 声明 —— ` +
-      `大表不分区/不分桶，加载与查询都会全量扫`,
+      `${ctx.table.name} 的行数约 ${stats.rows}（阈值 ${threshold}），却没有 partition_by 声明。` +
+      `大表不分区/不分桶，加载与查询都会全表扫描；请补分区/分布键，如 [partition_by: "dt"]`,
       tableAt(ctx, ctx.table.name)
     );
   },
@@ -143,7 +144,7 @@ const PH005: RuleDefinition = {
     const count = (ctx.table.fields ?? []).length;
     if (count <= threshold) return ok();
     return violation(
-      `${ctx.table.name} 有 ${count} 列，超过阈值 ${threshold} —— 超宽表在行式存储/宽表引擎上都会拖慢扫描与变更`,
+      `${ctx.table.name} 有 ${count} 列，超过阈值 ${threshold}。列太多会拖慢扫描与变更，建议把低频列拆到扩展表`,
       tableAt(ctx, ctx.table.name)
     );
   },
@@ -159,8 +160,8 @@ const PH006: RuleDefinition = {
     const indexed = new Set(allIndexColumnNames(ctx.table));
     if (!indexed.has(ctx.field.name)) return ok();
     return violation(
-      `${ctx.table.name}.${ctx.field.name} 是 ${ctx.field.type?.type_name ?? ctx.typeName} 却参与主键/索引 —— ` +
-      `大字段做键会把索引撑爆（多数方言还会直接拒绝建索引）`,
+      `${ctx.table.name}.${ctx.field.name} 是大字段类型（${ctx.field.type?.type_name ?? ctx.typeName}）却参与了主键/索引。` +
+      `请把它从索引里移除，或改用前缀索引/哈希列`,
       fieldAt(ctx, ctx.table.name, ctx.field.name)
     );
   },
@@ -178,7 +179,8 @@ const PH007: RuleDefinition = {
       return ok();
     return violation(
       `目标方言含 ${targets.filter((t) => t === "mysql" || t === "oracle").join("/")}，` +
-      `${ctx.table.name} 未声明 charset/collation —— 跨库迁移时字符集与排序规则会按目标库默认值漂移（中文列尤其会乱序）`,
+      `${ctx.table.name} 没有声明 charset/collation。跨库迁移时字符集会跟随目标库默认值，中文列可能乱序；` +
+      `请补 [charset: "utf8mb4"] 等声明`,
       tableAt(ctx, ctx.table.name)
     );
   },
@@ -192,8 +194,8 @@ const PH008: RuleDefinition = {
     if (ctx.typeName !== "timestamp" && ctx.typeName !== "datetime") return ok();
     if (ctx.fstr("timezone") !== undefined) return ok();
     return violation(
-      `${ctx.table.name}.${ctx.field.name} 是 ${ctx.typeName} 但未声明 timezone（时区语义或 UTC 约定）—— ` +
-      `跨时区装载会把时间挪错，且无法从类型本身看出来`,
+      `${ctx.table.name}.${ctx.field.name} 是 ${ctx.typeName} 但没写 timezone。请补 [timezone: "UTC"] 等说明；` +
+      `否则跨时区读写会把时间挪错`,
       fieldAt(ctx, ctx.table.name, ctx.field.name)
     );
   },

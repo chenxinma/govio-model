@@ -9,7 +9,7 @@
 import { strict as assert } from "node:assert";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { it } from "node:test";
@@ -160,6 +160,50 @@ it("坏消息不杀进程：save 缺 path / drafts 形状非法 → error，随�
   } finally {
     await client?.close();
     await stop(child);
+  }
+});
+
+it("delete_file：保护 main.dbml，确认删除子文件并清理 use/drafts，连接保持可用", { timeout: 25000 }, async () => {
+  const project = createProject({
+    name: `Ws Delete ${randomUUID().slice(0, 8)}`,
+    entry: "main.dbml",
+    source: { kind: "blank" },
+  });
+  writeFileSync(join(project.dir, "main.dbml"), "use * from './child.dbml'\nTable main_keep {\n  id bigint\n}\n", "utf8");
+  writeFileSync(join(project.dir, "child.dbml"), "Table child {\n  id bigint\n}\n", "utf8");
+  let child: ChildProcess | undefined;
+  let client: WsClient | null = null;
+  try {
+    const boot = await startServer(project.dir);
+    child = boot.child;
+    client = await connectWs(boot.port);
+    const ready = await client.next("ready");
+
+    client.send({ type: "delete_file", path: "main.dbml", drafts: {} });
+    const protectedError = await client.next("file_delete_error");
+    assert.match(protectedError.message, /不可删除/);
+    assert.equal(existsSync(join(project.dir, "main.dbml")), true);
+
+    const dirtyMain = "use * from './child.dbml'\nTable main_keep {\n  id bigint\n  edited varchar(20)\n}\n";
+    client.send({ type: "delete_file", path: "child.dbml", drafts: { "main.dbml": dirtyMain } });
+    const deleted = await client.next("file_deleted");
+    assert.equal(deleted.path.endsWith("child.dbml"), true);
+    assert.equal(deleted.projectDir, ready.projectDir);
+    assert.equal(existsSync(join(project.dir, "child.dbml")), false);
+    assert.doesNotMatch(readFileSync(join(project.dir, "main.dbml"), "utf8"), /use \* from/);
+
+    client.send({
+      type: "check",
+      drafts: { "main.dbml": "Table main_keep {\n  id bigint\n  edited varchar(20)\n}\n" },
+    });
+    const checked = await client.next("check_result");
+    assert.equal(checked.result.ok, true);
+    assert.ok(checked.result.anchors.tables["main_keep"]);
+    assert.equal(client.ws.readyState, WebSocket.OPEN);
+  } finally {
+    await client?.close();
+    if (child) await stop(child);
+    rmSync(project.dir, { recursive: true, force: true });
   }
 });
 

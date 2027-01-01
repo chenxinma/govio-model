@@ -96,4 +96,10 @@ describe("govio_reverse_source（Studio 逆向入口，只读、不写盘）", (
     const text = await runTool(tools.find((t) => t.name === "govio_reverse_source")!, { datasource: "shop", tables: [] });
     assert.match(text, /当前没有打开的工程/);
   });
+
+  it("支持传入 dialect=duckdb 与省略 tables", async () => {
+    const tool = toolsWithStub().find((t) => t.name === "govio_reverse_source")!;
+    const text = await runTool(tool, { datasource: "shop", schema: "sales", dialect: "duckdb" });
+    assert.match(text, /逆向完成（提议区，未写盘）/);
+  });
 });

@@ -32,8 +32,8 @@ const XS001: RuleDefinition = {
     if (!isMart(ctx.table) || !isSharedEntity(ctx)) return ok();
     if (hasMapping(ctx.table)) return ok();
     return violation(
-      `集市层共享实体 "${ctx.table.name}" 未映射到任何上游 source 表（无表级/列级 source 声明）—— ` +
-      `共享实体追不到源就无法判口径一致性，也无法回答"这个数从哪来"`,
+      `集市层共享实体 "${ctx.table.name}" 没有映射到上游源表（缺表级/列级 source）。` +
+      `请补 source，例如 source: "crm_prod.public.customer"；否则无法追溯口径与来源`,
       tableAt(ctx, ctx.table.name)
     );
   },
@@ -48,8 +48,8 @@ const XS004: RuleDefinition = {
     if (!isMart(ctx.table) || isSharedEntity(ctx)) return ok();
     if (hasMapping(ctx.table)) return ok();
     return violation(
-      `集市层表 "${ctx.table.name}" 没有上游映射（无表级/列级 source 声明）—— ` +
-      `层间映射是血缘与影响的唯一依据`,
+      `集市层表 "${ctx.table.name}" 没有映射到上游（缺表级/列级 source）。` +
+      `请补 source，否则无法做血缘与影响分析`,
       tableAt(ctx, ctx.table.name)
     );
   },
@@ -71,8 +71,9 @@ const XS005: RuleDefinition = {
     if (ctx.fstr("derived") !== undefined || ctx.fstr("masking") !== undefined || ctx.fstr("known_issue") !== undefined)
       return ok();
     return violation(
-      `层间类型不一致：上游 ${up.table.table.name}.${up.field.name} 是 ${a}，` +
-      `${ctx.table.name}.${ctx.field.name} 是 ${b} 且无截断/改写说明（derived / masking / known_issue）`,
+      `上下游列类型不一致：上游 ${up.table.table.name}.${up.field.name} 是 ${a}，` +
+      `${ctx.table.name}.${ctx.field.name} 是 ${b}，且没有改写说明。请把类型对齐；` +
+      `若是截断/脱敏/公式计算，请在列上补 derived、masking 或 known_issue`,
       fieldAt(ctx, ctx.table.name, ctx.field.name)
     );
   },
@@ -92,9 +93,8 @@ const XS006: RuleDefinition = {
     if (ctx.field.dbdefault !== undefined && ctx.field.dbdefault !== null) return ok();
     if (ctx.fstr("derived") !== undefined || ctx.fstr("masking") !== undefined) return ok();
     return violation(
-      `可空性收紧无说明：上游 ${up.table.table.name}.${up.field.name} 可空，` +
-      `${ctx.table.name}.${ctx.field.name} 却 NOT NULL，且无默认值或清洗规则 —— ` +
-      `上游出现 NULL 时装载会失败（请给 dbdefault / derived / masking 之一说明处置方式）`,
+      `上游 ${up.table.table.name}.${up.field.name} 可空，${ctx.table.name}.${ctx.field.name} 却设为 NOT NULL，且没有默认值或清洗规则。` +
+      `请加 default，或用 derived / masking 说明如何处理 NULL`,
       fieldAt(ctx, ctx.table.name, ctx.field.name)
     );
   },
@@ -112,8 +112,8 @@ const XS007: RuleDefinition = {
     if (up.field) return ok();
     if (ctx.fstr("derived") !== undefined) return ok();
     return violation(
-      `${ctx.table.name}.${ctx.field.name} 在上游 ${up.table.table.name} 找不到同名列/映射列，也未标 derived 公式 —— ` +
-      `下游凭空出现的列没有来源，血缘断在层间`,
+      `${ctx.table.name}.${ctx.field.name} 在上游 ${up.table.table.name} 找不到对应列，也没有写 derived 公式。` +
+      `请补 derived 说明来源；若是新增计算列请写清公式`,
       fieldAt(ctx, ctx.table.name, ctx.field.name)
     );
   },
@@ -149,8 +149,8 @@ const XS008: RuleDefinition = {
       const db = metaStr(b?.metadata, "definition");
       if (da === undefined || db === undefined || da === db) return;
       results.push(violation(
-        `跨主题域引用同一共享实体但列定义不一致：${dUp}.${up.name}.${oneField} = "${da}"，` +
-        `${dDown}.${down.name}.${manyField} = "${db}" —— 共享实体的列在同一模型里有两种含义，口径会漂移`,
+        `跨主题域引用同一字段但定义不一致：${dUp}.${up.name}.${oneField} = "${da}"，` +
+        `${dDown}.${down.name}.${manyField} = "${db}"。请统一 definition（或挂同一个 term_id）；若确是两个概念请改名`,
         at
       ));
     });
@@ -182,9 +182,10 @@ const XS009: RuleDefinition = {
       if (distinct.length < 2) continue;
       const first = [...list].sort((a, b) => (a.where < b.where ? -1 : 1))[0]!;
       results.push(violation(
-        `码值集 "${codeSet}" 出现 ${distinct.length} 种允许值：` +
+        `码值集 "${codeSet}" 出现 ${distinct.length} 种不同的允许值：` +
         distinct.map((v) => `[${v}]`).join(" vs ") +
-        `（${list.map((x) => x.where).sort().join(" / ")}）—— 同一码值域在整个模型里只能有一份定义`,
+        `（${list.map((x) => x.where).sort().join(" / ")}）。同一个码值域只能有一份定义，` +
+        `请统一 allowed_values（或改用不同的 code_set 名称）`,
         fieldAt(ctx, first.table, first.field)
       ));
     }

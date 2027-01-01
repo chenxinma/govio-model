@@ -21,16 +21,19 @@
 import type { IncomingMessage, Server } from "node:http";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
+import { isAllowedWebSocketOrigin } from "./ws-origin.ts";
 import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { phase1Keys } from "../src/dsl/metadata.ts";
+import { normalizeSourcePath } from "../src/dsl/parse.ts";
 import { loadNamingPack } from "../src/semantics/naming-pack.ts";
 import { loadManifest } from "../src/project/manifest.ts";
 import type { LoadedManifest } from "../src/project/manifest.ts";
 import {
   createProject, listProjects, loadProject, manifestClientPath, openProject, projectSources,
-  resolveInProject, ProjectError, REPO_ROOT,
+  resolveInProject, ProjectError, REPO_ROOT, dataClientPath, projectClientPath,
+  projectEntryKey, projectFindingPath, normalizeProjectDrafts,
 } from "./project.ts";
 import type { Project } from "./project.ts";
 import { runCheck, STUDIO_AVAILABLE } from "./check-bridge.ts";
@@ -38,6 +41,7 @@ import { checkProject } from "../src/semantics/engine.ts";
 import { renderDesignDoc } from "../src/docs/design-doc.ts";
 import { evaluateScoreGate, renderScorecardJson } from "../src/scorecard/scorecard.ts";
 import { buildGovioTools } from "./tools.ts";
+import { deleteProjectDbml, removeDeletedUseFromDrafts } from "./file-delete.ts";
 import { runnerFromEnv } from "../src/reverse/cli.ts";
 import type { CliRunner } from "../src/reverse/cli.ts";
 import { reverseSource } from "../src/reverse/pipeline.ts";
@@ -68,6 +72,11 @@ interface StudioState {
   lastDrafts: Record<string, string>;
   /** 用户指定的模型（跨会话/工程保留；下次创建会话时应用） */
   selectedModel?: { provider: string; modelId: string };
+  /**
+   * 本轮（一次 prompt → agent_end）已提过修改的表：`<file>\u0000<table>`。
+   * agent_start 清空；工具生成提案前占坑，占不到就拒绝（同表一轮只改一次）。
+   */
+  turnTouchedTables: Set<string>;
 }
 
 /** 非空字符串（去空白后仍有内容）：save 的 path/text、drafts 的值都按这条判 */
@@ -132,7 +141,8 @@ function buildCatalog(): DslCatalog {
 export function setupWebSocket(server: Server, project: Project | null, opts: SetupWebSocketOptions = {}): void {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
   const sockets = new Set<WebSocket>();
-  const state: StudioState = { project, lastDrafts: {} };
+  const state: StudioState = { project, lastDrafts: {}, turnTouchedTables: new Set() };
+  const deletedFiles = new Set<string>();
   let catalogCache: DslCatalog | null = null;
   const getCatalog = (): DslCatalog => (catalogCache ??= buildCatalog());
   const currentModel = (): { provider: string; modelId: string } | undefined =>
@@ -150,7 +160,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
 
   const manifestForClient = (p: Project): { path: string; text: string } | null => {
     try {
-      return { path: manifestClientPath(p.manifestPath), text: readFileSync(p.manifestPath, "utf8") };
+      return { path: projectClientPath(p, p.manifestPath) ?? manifestClientPath(p.manifestPath), text: readFileSync(p.manifestPath, "utf8") };
     } catch {
       return null;
     }
@@ -159,18 +169,21 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
   const readyMessage = (p: Project): WSServerMessage => {
     const manifest = manifestForClient(p);
     const model = currentModel();
+    const sources = projectSources(p, state.lastDrafts);
+    const sourceKeys = new Set(["model.yaml", ...sources.map((s) => s.path)]);
     return {
       type: "ready",
       project: p.manifest.name,
       // 稳定工程身份：客户端重连合并（store-merge）用它判「同一工程」，不靠 name
-      projectDir: relative(REPO_ROOT, p.dir).split("\\").join("/"),
-      entry: p.entry,
-      files: projectSources(p).map((s) => ({ path: s.path, text: s.text })),
-      manifestFindings: p.manifestFindings,
+      projectDir: dataClientPath(p.dir),
+      entry: projectEntryKey(p),
+      files: sources.map((s) => ({ path: s.path, text: s.text })),
+      manifestFindings: p.manifestFindings.map((f) => ({ ...f, path: projectFindingPath(p, f.path, sourceKeys) })),
       catalog: getCatalog(),
       chatHistory: loadProjectHistory(p),
       ...(manifest !== null ? { manifest } : {}),
       ...(model !== undefined ? { model } : {}),
+      deletedPaths: [...deletedFiles],
     };
   };
 
@@ -193,6 +206,8 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
     if (old?.isStreaming) void old.abort().catch(() => undefined);
     state.project = next;
     state.lastDrafts = {};
+    state.turnTouchedTables.clear();
+    deletedFiles.clear();
     resetSession();
     unsubscribeSession?.();
     unsubscribeSession = null;
@@ -209,6 +224,13 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
       return runCheck(p, drafts);
     },
     pushProposal: (proposal) => broadcast({ type: "proposal", proposal }),
+    // 轮内同表一次：agent_start 清空，本轮第一次改某张表时占坑
+    claimTableChange: (file, table) => {
+      const key = `${file}\u0000${table}`;
+      if (state.turnTouchedTables.has(key)) return false;
+      state.turnTouchedTables.add(key);
+      return true;
+    },
     ...(opts.reverseRunner ? { reverseRunner: opts.reverseRunner } : {}),
   });
 
@@ -223,6 +245,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
       unsubscribeSession = s.subscribe((event) => {
         switch (event.type) {
           case "agent_start":
+            state.turnTouchedTables.clear();
             broadcast({ type: "agent_start" });
             break;
           case "message_update":
@@ -258,6 +281,10 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
     if (url.pathname !== "/ws") {
       // 别人的 upgrade（dev 下 vite HMR 走 `/`）：不管、不销毁
       if (opts.destroyForeignUpgrades !== false) socket.destroy();
+      return;
+    }
+    if (!isAllowedWebSocketOrigin(req.headers.origin)) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
@@ -338,7 +365,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
           // （src/reverse 的 GOVIO_CLI 是另一族既有约定，别混。）
           if (process.env.GOVIIO_DEBUG)
             console.error(`[ws] check drafts keys=${JSON.stringify(Object.keys(msg.drafts))}`);
-          state.lastDrafts = { ...msg.drafts };
+          state.lastDrafts = normalizeProjectDrafts(p, msg.drafts);
           try {
             send(ws, { type: "check_result", result: runCheck(p, msg.drafts) });
           } catch (e) {
@@ -395,7 +422,64 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
               break;
             }
           }
-          send(ws, { type: "saved", path: msg.path });
+          send(ws, { type: "saved", path: projectClientPath(p, abs) ?? normalizeSourcePath(msg.path) });
+          for (const key of [...deletedFiles]) {
+            const keyAbs = resolveInProject(p, key);
+            if (keyAbs && resolve(keyAbs) === resolve(abs)) deletedFiles.delete(key);
+          }
+          break;
+        }
+        case "delete_file": {
+          const p = state.project;
+          const path = typeof msg.path === "string" ? msg.path : "";
+          const fail = (message: string): void => send(ws, {
+            type: "file_delete_error",
+            path: p ? projectClientPath(p, path) ?? path : path,
+            message,
+            ...(p ? { projectDir: dataClientPath(p.dir) } : {}),
+          });
+          if (!p) {
+            fail("当前没有打开的工程");
+            break;
+          }
+          if (!isNonEmptyString(path)) {
+            fail("delete_file 需要非空 path");
+            break;
+          }
+          if (msg.projectDir !== undefined && msg.projectDir !== dataClientPath(p.dir)) {
+            fail("工程已切换，拒绝删除旧请求中的文件");
+            break;
+          }
+          if (msg.drafts !== undefined && !isPlainStringMap(msg.drafts)) {
+            fail("delete_file 的 drafts 必须是字符串映射");
+            break;
+          }
+          const requestedDrafts = normalizeProjectDrafts(p, msg.drafts ?? state.lastDrafts);
+          const combinedDrafts = normalizeProjectDrafts(p, { ...state.lastDrafts, ...requestedDrafts });
+          try {
+            const requestedAbs = resolveInProject(p, path);
+            if (!requestedAbs) throw new Error(`删除拒绝：${path} 越出工程目录`);
+            const targetKey = projectClientPath(p, requestedAbs) ?? normalizeSourcePath(path);
+            const result = deleteProjectDbml(p, path);
+            const updates = result.updates.map((update) => ({
+              path: projectClientPath(p, update.abs) ?? dataClientPath(update.abs),
+              text: update.text,
+            }));
+            const resolveDraftAbs = (key: string): string | null => {
+              const abs = resolveInProject(p, key);
+              return abs ? resolve(abs) : null;
+            };
+            state.lastDrafts = removeDeletedUseFromDrafts(combinedDrafts, result.targetAbs, resolveDraftAbs);
+            state.turnTouchedTables = new Set([...state.turnTouchedTables].filter((key) => {
+              const file = key.split("\0")[0] ?? "";
+              const abs = resolveInProject(p, file);
+              return !abs || resolve(abs) !== resolve(result.targetAbs);
+            }));
+            deletedFiles.add(targetKey);
+            broadcast({ type: "file_deleted", path: targetKey, projectDir: dataClientPath(p.dir), updates });
+          } catch (e) {
+            fail(e instanceof Error ? e.message : String(e));
+          }
           break;
         }
         case "prompt": {
@@ -421,7 +505,16 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
         case "abort": {
           // 不为了 abort 懒建会话（无工程/未用过 chat 时无会话可中止）
           const s = getSession();
-          if (s) void s.abort().catch(() => undefined);
+          if (!s) break;
+          void s
+            .abort()
+            .catch(() => undefined)
+            .then(() => {
+              // 中止也算一轮结束：广播 agent_end（带 aborted）让客户端走同一条折叠路径，
+              // 否则中途停止会留一屏展开的过程消息。pi 自身若也发 agent_end，重复折叠是幂等的。
+              broadcast({ type: "agent_end", aborted: true });
+              broadcast({ type: "chat_status", status: "idle" });
+            });
           break;
         }
         case "clear": {
@@ -439,6 +532,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
           subscribedFor = null;
           archiveProjectHistory(p);
           state.lastDrafts = {};
+          state.turnTouchedTables.clear();
           broadcast({ type: "chat_cleared" });
           broadcast({ type: "chat_status", status: "idle" });
           break;
@@ -494,22 +588,20 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
             send(ws, { type: "error", message: "reverse_source 需要 datasource" });
             break;
           }
-          const dialectValues: readonly ReverseDialect[] = ["postgres", "mysql", "oracle", "snowflake"];
+          const dialectValues: readonly ReverseDialect[] = ["postgres", "mysql", "oracle", "snowflake", "duckdb"];
           const dialect = dialectValues.find((d) => d === msg.dialect);
           const schema = typeof msg.schema === "string" && msg.schema.trim() !== "" ? msg.schema.trim() : undefined;
           const tables = Array.isArray(msg.tables)
             ? msg.tables.filter((t): t is string => typeof t === "string" && t.trim() !== "").map((t) => t.trim())
             : [];
           try {
-            const rel = relative(REPO_ROOT, p.dir).split("\\").join("/");
-            const relDir = rel === "" || rel.startsWith("..") ? "" : rel + "/";
             const result = reverseSource({
               runner: opts.reverseRunner ? opts.reverseRunner() : runnerFromEnv(),
               datasource,
               ...(schema !== undefined ? { schema } : {}),
               tables,
               ...(dialect !== undefined ? { dialect } : {}),
-              proposalPath: `${relDir}reverse-${datasource}.dbml`,
+              proposalPath: `reverse-${datasource}.dbml`,
             });
             send(ws, {
               type: "reverse_result",
@@ -542,9 +634,28 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
               },
             });
           } catch (e) {
+            const errMsg = `逆向失败：${e instanceof Error ? e.message : String(e)}`;
             send(ws, {
-              type: "error",
-              message: `逆向失败：${e instanceof Error ? e.message : String(e)}`,
+              type: "reverse_result",
+              result: {
+                ok: false,
+                datasource,
+                schema: schema ?? (dialect === "duckdb" ? "main" : "public"),
+                path: `reverse-${datasource}.dbml`,
+                tables: [],
+                evidence: [],
+                proposals: [],
+                rewrites: [],
+                findings: [{
+                  code: "CFG-070",
+                  severity: "error",
+                  path: `reverse-${datasource}.dbml`,
+                  line: 1,
+                  column: 1,
+                  source: "rule",
+                  message: errMsg,
+                }],
+              },
             });
           }
           break;
@@ -556,11 +667,13 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
             break;
           }
           try {
+            const entryKey = projectEntryKey(p);
             const report = checkProject({
               manifestPath: p.manifestPath,
-              manifest: p.manifest,
+              manifest: { ...p.manifest, inputs: { ...p.manifest.inputs, entry: entryKey } },
+              projectDir: p.dir,
               available: STUDIO_AVAILABLE,
-              drafts: msg.drafts ?? {},
+              drafts: normalizeProjectDrafts(p, msg.drafts ?? state.lastDrafts),
             });
             if (!report.ok || !report.manifest || !report.parsed?.json) {
               const codes = [...new Set(report.findings.slice(0, 5).map((f) => f.code))].join(", ");

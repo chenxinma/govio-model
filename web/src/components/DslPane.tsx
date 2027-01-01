@@ -8,9 +8,10 @@ import CodeMirror, { type ReactCodeMirrorRef } from "@uiw/react-codemirror";
 import { linter, setDiagnostics } from "@codemirror/lint";
 import { EditorView, keymap } from "@codemirror/view";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { basename } from "../path.ts";
-import { SEVERITY_LETTER } from "../severity.ts";
+import { basename, isProtectedDbmlFile, sameDbmlPath } from "../path.ts";
+import { FindingRow } from "./FindingRow.tsx";
 import { useStore } from "../store.ts";
+import { send } from "../ws.ts";
 import { dbmlLanguage } from "../dsl-lang/dbml.ts";
 import { dbmlAutocompletion, dbmlHover } from "../dsl-lang/completions.ts";
 import { findingsToDiagnostics } from "../dsl-lang/lint.ts";
@@ -41,6 +42,10 @@ export function DslPane() {
   const requestLocate = useStore((s) => s.requestLocate);
   const setSettingsOpen = useStore((s) => s.setSettingsOpen);
   const setFindingsFilter = useStore((s) => s.setFindingsFilter);
+  const connected = useStore((s) => s.connected);
+  const projectDir = useStore((s) => s.projectDir);
+  const fileError = useStore((s) => s.fileError);
+  const setFileError = useStore((s) => s.setFileError);
 
   const [findingsOpen, setFindingsOpen] = useState(true);
   const [newFileOpen, setNewFileOpen] = useState(false);
@@ -141,6 +146,7 @@ export function DslPane() {
     : findings;
 
   const baseDir = dirOf(activePath ?? (entry !== "" ? entry : ""));
+  const deleteProtected = activePath !== null && isProtectedDbmlFile(activePath, entry);
 
   function formatView(view: EditorView): void {
     const path = useStore.getState().activePath;
@@ -185,10 +191,30 @@ export function DslPane() {
     setNewFileError("");
   };
 
+  const deleteActiveFile = (): void => {
+    if (activePath === null || deleteProtected) return;
+    if (!connected) {
+      setFileError("未连接服务，无法删除文件");
+      return;
+    }
+    const current = files[activePath];
+    const dirty = current !== undefined && current.text !== current.savedText;
+    const ok = window.confirm(
+      `确定删除 ${basename(activePath)}？此操作会立即删除磁盘文件，并移除其他文件对它的 use 引用。` +
+        (dirty ? "当前文件的未保存编辑也会一并丢弃。" : "")
+    );
+    if (!ok) return;
+    const drafts: Record<string, string> = {};
+    for (const [path, buf] of Object.entries(files)) {
+      if (buf.text !== buf.savedText) drafts[path] = buf.text;
+    }
+    setFileError(null);
+    send({ type: "delete_file", path: activePath, drafts, projectDir });
+  };
+
   const isManifestFinding = (path: string): boolean =>
-    (manifest !== null && path === manifest.path) ||
-    path === "model.yaml" ||
-    path.endsWith("/model.yaml");
+    (manifest !== null && sameDbmlPath(path, manifest.path)) ||
+    basename(path).toLowerCase() === "model.yaml";
 
   return (
     <>
@@ -290,11 +316,39 @@ export function DslPane() {
             </svg>
           </button>
         )}
+        {activePath !== null && (
+          <button
+            type="button"
+            className="dsl-format-btn"
+            disabled={deleteProtected || !connected}
+            title={deleteProtected ? "main.dbml 与工程入口不可删除" : "删除当前 DBML 文件（立即删除磁盘）"}
+            aria-label="删除文件"
+            onClick={deleteActiveFile}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="15"
+              height="15"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M3 6h18" />
+              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+              <path d="M10 11v6" />
+              <path d="M14 11v6" />
+            </svg>
+          </button>
+        )}
       </div>
 
-      {newFileError !== "" && (
+      {(newFileError !== "" || fileError !== null) && (
         <div className="dsl-new-file-error t-caption" role="alert">
-          {newFileError}
+          {newFileError !== "" ? newFileError : fileError}
         </div>
       )}
 
@@ -336,6 +390,9 @@ export function DslPane() {
         </div>
         {findingsOpen && (
           <div className="findings-list">
+            <div className="findings-legend t-micro">
+              E 必须修 · W 建议修 · I 提示 · U 待确认；点行定位，▸ 看原因与改法
+            </div>
             {visibleFindings.length === 0 && (
               <div className="findings-empty t-caption t-subtle">
                 {findingsFilter ? "没有符合筛选的 findings。" : "暂无 findings。"}
@@ -344,37 +401,29 @@ export function DslPane() {
             {visibleFindings.map((f, i) => {
               // 闭包外的 finding（model.yaml / 规范包 / 码表）定位不到 DBML 行：
               // model.yaml 可打开工程设置；其余无对应面板，保持禁用避免假可点态
-              const inClosure = files[f.path] !== undefined;
+              const hitKey = Object.keys(files).find((k) => k === f.path || sameDbmlPath(k, f.path));
+              const inClosure = hitKey !== undefined;
               const manifestFinding = !inClosure && isManifestFinding(f.path);
               return (
-                <button
+                <FindingRow
                   key={`${f.path}:${f.line}:${f.code}:${i}`}
-                  type="button"
-                  className={`finding-row${inClosure || manifestFinding ? "" : " finding-row-disabled"}`}
+                  finding={f}
                   disabled={!inClosure && !manifestFinding}
-                  title={
+                  titleHint={
                     inClosure
                       ? undefined
                       : manifestFinding
                         ? "打开工程设置（model.yaml）"
                         : `${basename(f.path)} 不在 DSL 闭包内，不可定位`
                   }
-                  onClick={() => {
-                    if (inClosure) {
-                      requestLocate({ path: f.path, line: f.line, column: f.column });
+                  onLocate={() => {
+                    if (hitKey !== undefined) {
+                      requestLocate({ path: hitKey, line: f.line, column: f.column });
                     } else if (manifestFinding) {
                       setSettingsOpen(true);
                     }
                   }}
-                >
-                  <span className={`sev-badge sev-${f.severity}`}>{SEVERITY_LETTER[f.severity]}</span>
-                  <span className="finding-code">{f.code}</span>
-                  <span className="finding-message">{f.message}</span>
-                  <span className="finding-line t-caption">
-                    {basename(f.path)}:{f.line}
-                    {manifestFinding ? " · 设置" : ""}
-                  </span>
-                </button>
+                />
               );
             })}
           </div>

@@ -130,7 +130,7 @@ test("mergeReady：同工程保留脏 model.yaml（savedText 换成磁盘文本�
     manifest: { path: "models/demo/model.yaml", text: "磁盘清单\n" },
   }));
   assert.deepEqual(merged.manifest, {
-    path: "models/demo/model.yaml",
+    path: "model.yaml",
     text: "改过的清单\n",
     savedText: "磁盘清单\n",
   });
@@ -145,7 +145,7 @@ test("mergeReady：同工程非脏 model.yaml 用磁盘文本", () => {
     manifest: { path: "models/demo/model.yaml", text: "磁盘清单\n" },
   }));
   assert.deepEqual(merged.manifest, {
-    path: "models/demo/model.yaml",
+    path: "model.yaml",
     text: "磁盘清单\n",
     savedText: "磁盘清单\n",
   });
@@ -162,7 +162,7 @@ test("mergeReady：不同工程 model.yaml 一律用磁盘、不保留旧草稿"
     manifest: { path: "models/next/model.yaml", text: "新工程磁盘\n" },
   }));
   assert.deepEqual(merged.manifest, {
-    path: "models/next/model.yaml",
+    path: "model.yaml",
     text: "新工程磁盘\n",
     savedText: "新工程磁盘\n",
   });

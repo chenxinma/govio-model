@@ -4,6 +4,11 @@ dist/
 dist-server/
 *.tgz
 
+# 打包产物：tsc in-place emit（tsconfig.build.json），.js 落在 .ts 旁边，npm pack 用
+/server/**/*.js
+/src/**/*.js
+/shared/**/*.js
+
 # 测试与覆盖率产物
 coverage/
 .nyc_output/
@@ -24,6 +29,13 @@ tmp/
 *.tmp
 pilot-log.jsonl
 .govio-model/
+models/demo01/
+web/.govio/
+.govio/
+# govio* 技能由外部（govio-cli）同步更新，不进本仓；本仓自写的两份仍跟踪
+skills/*
+!skills/govio-model/
+!skills/dbml-authoring/
 
 # 编辑器与系统
 .vscode/

@@ -1,8 +1,9 @@
 /**
  * 右栏 chat：消息流 + proposal 卡片（Apply/Discard）+ 输入框。
- * user = sans 卡片；assistant = serif 流式正文；tool_start/end = mono 小行（✓/✗）。
- * Apply 把提案文本写入 draft buffer（提案自带 baseText 与当前 buffer 比对，已过期则拒绝
- * 并提示重新提案）→ 触发 check；永不直接写盘。
+ * user = sans 卡片；assistant = serif 流式正文；thinking / tool = 默认折叠的小行（点开看全文/入参）。
+ * 一轮结束（agent_end，含中止）后本轮 thinking + 工具调用收成一行「已处理」，正文全部保留。
+ * Apply 把提案文本写入 draft buffer（基底在本会话自己 Apply 出来的文本链上即可重放，
+ * 外部改动才判过期）→ 触发 check；永不直接写盘。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
@@ -11,7 +12,8 @@ import { filterCommands, loadCommands, parseSlashCommand } from "../commands/reg
 import type { CommandContext, SlashCommand } from "../commands/types.ts";
 import { diffLines } from "../diff.ts";
 import { severityClass, severityLetter } from "../severity.ts";
-import { useStore, type ChatItem } from "../store.ts";
+import { ruleHelp } from "../../../src/semantics/explain.ts";
+import { useStore, type BatchApplyItem, type ChatItem, type ProcessTool } from "../store.ts";
 import { SAMPLE_PROMPTS } from "../prompts.ts";
 import { send } from "../ws.ts";
 import type { WSProposal } from "../../../shared/ws-protocol.ts";
@@ -61,14 +63,16 @@ function ProposalCard({ proposal }: { proposal: WSProposal }) {
         <pre className="proposal-block">{proposal.block}</pre>
       )}
       {proposal.findings.length > 0 && (
-        <div className="proposal-chips">
+        <div className="proposal-findings">
           {proposal.findings.map((f, i) => (
-            <span key={`${f.code}:${i}`} className="proposal-chip">
+            <div key={`${f.code}:${i}`} className="proposal-finding">
               <span className={`sev-badge ${severityClass(f.severity)}`}>
                 {severityLetter(f.severity)}
               </span>
-              {f.code}
-            </span>
+              <span className="proposal-finding-title">{ruleHelp(f.code).title}</span>
+              <span className="proposal-finding-code t-mono">{f.code}</span>
+              <span className="proposal-finding-msg">{f.message}</span>
+            </div>
           ))}
         </div>
       )}
@@ -97,6 +101,133 @@ function ProposalCard({ proposal }: { proposal: WSProposal }) {
   );
 }
 
+/**
+ * 批量应用入口：≥2 条待审提案时出现。全部应用完给一行汇总（成功/过期/失败各几条，
+ * 未应用的逐条说明原因），不逐条弹提示。
+ */
+function BatchApplyBar() {
+  const proposals = useStore((s) => s.proposals);
+  const handled = useStore((s) => s.handledProposals);
+  const applyProposals = useStore((s) => s.applyProposals);
+  const [result, setResult] = useState<BatchApplyItem[] | null>(null);
+
+  const pending = proposals.filter((p) => handled[p.id] === undefined);
+  if (pending.length < 2 && result === null) return null;
+
+  const onApplyAll = (): void => {
+    setResult(applyProposals(pending.map((p) => p.id)));
+  };
+
+  const applied = result?.filter((r) => r.status === "applied").length ?? 0;
+  const skipped = result?.filter((r) => r.status !== "applied") ?? [];
+
+  return (
+    <div className="proposal-batch t-caption">
+      {pending.length >= 2 && (
+        <div className="proposal-batch-row">
+          <button type="button" className="button-small" onClick={onApplyAll}>
+            应用全部待审提案（{pending.length}）
+          </button>
+          <span className="t-subtle">多张表的修改一次性写进 draft（仍由你 Save 落盘）</span>
+        </div>
+      )}
+      {result !== null && (
+        <div className="proposal-batch-result" role="status">
+          <span>已应用 {applied} 条</span>
+          {skipped.map((r) => (
+            <div key={r.id} className="t-subtle">
+              未应用：{r.message ?? r.status}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 工具入参 → 可展示文本：bash 展开命令，其余展开 JSON（非 bash 截断 20 行，避免展开区过高） */
+function formatArgs(toolName: string, args: unknown): string | null {
+  if (args === undefined || args === null) return null;
+  if (typeof args === "string") return args;
+  const a = args as Record<string, unknown>;
+  if (toolName === "bash" && typeof a.command === "string") return a.command;
+  const full = JSON.stringify(args, null, 2);
+  if (toolName === "bash") return full;
+  const lines = full.split("\n");
+  return lines.length > 20 ? `${lines.slice(0, 20).join("\n")}\n…` : full;
+}
+
+/**
+ * 工具调用行：整行可点，默认折叠；展开显示调用入参（agent 运行中也是默认折叠）。
+ * 用户点过之后固定为手动值（后续状态刷新不再抢回折叠态）。
+ */
+function ToolRow({ tool, defaultOpen }: { tool: ProcessTool; defaultOpen?: boolean }) {
+  const [override, setOverride] = useState<boolean | null>(null);
+  const open = override ?? defaultOpen === true;
+  const full = formatArgs(tool.name, tool.args);
+  const mark = tool.status === "success" ? "✓" : tool.status === "failure" ? "✗" : "";
+  return (
+    <div className={`chat-tool${tool.status === "failure" ? " chat-tool-failure" : ""}`}>
+      <button
+        type="button"
+        className="chat-tool-head"
+        title={full === null ? "无入参信息" : open ? "收起入参" : "展开入参"}
+        onClick={() => setOverride(!open)}
+      >
+        <span className="chat-caret">{open ? "▾" : "▸"}</span>
+        <span className="t-mono">{tool.name}</span>
+        {mark !== "" && <span>{mark}</span>}
+      </button>
+      {open && (
+        <pre className="chat-tool-args t-mono">{full ?? "无参数信息"}</pre>
+      )}
+    </div>
+  );
+}
+
+/** 思考块：默认折叠，点「Thinking」展开全文 */
+function ThinkingRow({ text, defaultOpen }: { text: string; defaultOpen?: boolean }) {
+  const [override, setOverride] = useState<boolean | null>(null);
+  const open = override ?? defaultOpen === true;
+  return (
+    <div className="chat-thinking">
+      <button type="button" className="chat-thinking-head" onClick={() => setOverride(!open)}>
+        <span className="chat-caret">{open ? "▾" : "▸"}</span>
+        <span>Thinking</span>
+      </button>
+      {open && <div className="chat-thinking-body">{text}</div>}
+    </div>
+  );
+}
+
+/**
+ * 一轮结束后的过程组：本轮 thinking + 工具调用收成一行「已处理」，点开看全文与入参
+ * （组内默认展开 —— 用户已经点了一次「已处理」，不该再点第二次）。
+ */
+function ProcessGroup({ tools, thinking }: { tools: ProcessTool[]; thinking: string[] }) {
+  const [open, setOpen] = useState(false);
+  const n = thinking.length + tools.length;
+  return (
+    <div className="chat-process">
+      <button type="button" className="chat-process-head" onClick={() => setOpen(!open)}>
+        <span className="chat-caret">{open ? "▾" : "▸"}</span>
+        <span>已处理</span>
+        <span className="t-subtle">{n} 步</span>
+      </button>
+      {open && (
+        <div className="chat-process-body">
+          {thinking.map((t, i) => (
+            <ThinkingRow key={`th-${i}`} text={t} defaultOpen />
+          ))}
+          {tools.map((t, i) => (
+            <ToolRow key={`tool-${i}`} tool={t} defaultOpen />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ChatRow({ item }: { item: ChatItem }) {
   if (item.kind === "user") return <div className="chat-user">{item.text}</div>;
   if (item.kind === "assistant") {
@@ -120,15 +251,15 @@ function ChatRow({ item }: { item: ChatItem }) {
       </div>
     );
   }
-  if (item.kind === "tool") {
-    const mark = item.status === "success" ? " ✓" : item.status === "failure" ? " ✗" : "";
+  if (item.kind === "thinking") return <ThinkingRow text={item.text} />;
+  if (item.kind === "tool") return <ToolRow tool={item} />;
+  if (item.kind === "process") return <ProcessGroup tools={item.tools} thinking={item.thinking} />;
+  if (item.kind === "notice")
     return (
-      <div className={`chat-tool t-mono t-caption${item.status === "failure" ? " chat-tool-failure" : ""}`}>
-        → {item.name}
-        {mark}
+      <div className="chat-notice t-caption t-subtle" role="status">
+        {item.text}
       </div>
     );
-  }
   return <ProposalCard proposal={item.proposal} />;
 }
 
@@ -244,6 +375,7 @@ export function ChatPane() {
         {chat.map((item, i) => (
           <ChatRow key={i} item={item} />
         ))}
+        <BatchApplyBar />
       </div>
 
       {agentStatus === "running" && (
