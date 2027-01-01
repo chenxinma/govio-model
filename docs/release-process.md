@@ -6,7 +6,7 @@
 
 发版是人的裁决动作：npm 的版本一经发布不可修改，`npm unpublish` 会让该版本号永久作废。因此 `publish.yml` **只提供 `workflow_dispatch`**，不挂 `push: tags`、`release: published` 或定时任务。
 
-`0.0.0-stage` 与 `0.1.0` 已手工发布到 npmjs（当前 `latest` 为 `0.1.0`；`0.1.0` 不是 Actions 发布的，因此没有 provenance，且该版本元信息缺少后补的 `repository` / `homepage`）。从后续版本起通过 Actions 发布。
+`0.0.0-stage` 与 `0.1.0` 已手工发布到 npmjs（`0.1.0` 未包含 README，且元信息缺少后补的 `repository` / `homepage`）。`package.json` 当前为 `0.1.1`，用于补齐 README 与项目元信息；该版本可由维护者在可完成 2FA/OTP 的终端手工发布，或在 Trusted Publishing/`NPM_TOKEN` 配置完成后通过 `publish.yml` 发布。之后的新版本统一走 Actions。
 
 ## 1. 一次性配置（二选一）
 
@@ -26,7 +26,7 @@
 
 ## 2. 准备版本（走 PR）
 
-1. 修改 `package.json` 的 `version`（同步 `package-lock.json` 根条目）。当前 `package.json` 的 `0.1.0` 已经发布，下一版本必须先升版（下面以 `0.2.0` 为例，实际以升版后的 `package.json` 为准）。
+1. 修改 `package.json` 的 `version`（同步 `package-lock.json` 根条目）。当前 `package.json` 为 `0.1.1`；下面的命令以 `0.2.0` 为例，实际请填写当前 `package.json` 的版本号，并确保 registry 尚未发布该版本。
 2. 如有需要，补充 `docs/release-v<version>.md` 发布说明。
 3. 开 PR → CI 绿 → 合并到 `main`。
 

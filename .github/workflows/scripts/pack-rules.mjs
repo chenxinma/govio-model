@@ -12,6 +12,7 @@
 export const REQUIRED_FILES = [
   "package.json",
   "LICENSE",
+  "README.md",
   "bin/govio-model.js",
   "server/serve.js",
   "server/project.js",
