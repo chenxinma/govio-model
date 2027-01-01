@@ -6,7 +6,7 @@
 
 发版是人的裁决动作：npm 的版本一经发布不可修改，`npm unpublish` 会让该版本号永久作废。因此 `publish.yml` **只提供 `workflow_dispatch`**，不挂 `push: tags`、`release: published` 或定时任务。
 
-`0.0.0-stage` 已作为首个占位版本手工发布；之后通过 Actions 发布正式版本，下一次目标版本为 `package.json` 当前的 `0.1.0`。
+`0.0.0-stage` 与 `0.1.0` 已手工发布到 npmjs（当前 `latest` 为 `0.1.0`；`0.1.0` 不是 Actions 发布的，因此没有 provenance，且该版本元信息缺少后补的 `repository` / `homepage`）。从后续版本起通过 Actions 发布。
 
 ## 1. 一次性配置（二选一）
 
@@ -26,7 +26,7 @@
 
 ## 2. 准备版本（走 PR）
 
-1. 修改 `package.json` 的 `version`（同步 `package-lock.json` 根条目；下一次目标为 `0.1.0`）。
+1. 修改 `package.json` 的 `version`（同步 `package-lock.json` 根条目）。当前 `package.json` 的 `0.1.0` 已经发布，下一版本必须先升版（下面以 `0.2.0` 为例，实际以升版后的 `package.json` 为准）。
 2. 如有需要，补充 `docs/release-v<version>.md` 发布说明。
 3. 开 PR → CI 绿 → 合并到 `main`。
 
@@ -35,7 +35,7 @@
 在 GitHub Actions 手动运行 `Publish to npm (manual)`，或：
 
 ```bash
-gh workflow run publish.yml -f version=0.1.0 -f dry_run=true
+gh workflow run publish.yml -f version=0.2.0 -f dry_run=true
 gh run watch
 ```
 
@@ -43,7 +43,7 @@ gh run watch
 
 | 输入 | 值 |
 |---|---|
-| `version` | `0.1.0`（必须与 `package.json` 完全一致，允许 `v` 前缀） |
+| `version` | `0.2.0`（必须与 `package.json` 完全一致，允许 `v` 前缀） |
 | `dry_run` | `true` |
 
 演练会真实执行：`npm ci` + `web` 依赖安装 → 版本一致性与未发布校验 → `npm run build` + `npm run build:web` → `npm pack --dry-run` 产物断言（`.github/workflows/scripts/verify-pack-contents.mjs`）→ `npm publish --dry-run`。不会写入 registry。
@@ -53,18 +53,18 @@ gh run watch
 同一 workflow 改 `dry_run=false`：
 
 ```bash
-gh workflow run publish.yml -f version=0.1.0 -f dry_run=false
+gh workflow run publish.yml -f version=0.2.0 -f dry_run=false
 gh run watch
 ```
 
-发布成功后会上传 artifact `npm-tgz-0.1.0`（包含 `.tgz` 与 `.sha256`）。发布步骤本身不等待 validating。
+发布成功后会上传 artifact `npm-tgz-0.2.0`（包含 `.tgz` 与 `.sha256`）。发布步骤本身不等待 validating。
 
 ## 5. 发布后验证（独立 workflow）
 
 收到 npm 成功邮件 / npmjs 版本从 validating 变为正常后执行：
 
 ```bash
-gh workflow run verify-release.yml -f version=0.1.0
+gh workflow run verify-release.yml -f version=0.2.0
 gh run watch
 ```
 
@@ -81,9 +81,9 @@ gh run watch
 workflow 不自动创建 Release。需要时下载 artifact 中的 tgz 后人工创建：
 
 ```bash
-gh release create v0.1.0 govio-model-0.1.0.tgz \
-  --title "Govio Model v0.1.0" \
-  --notes-file docs/release-v0.1.0.md
+gh release create v0.2.0 govio-model-0.2.0.tgz \
+  --title "Govio Model v0.2.0" \
+  --notes-file docs/release-v0.2.0.md
 ```
 
 ## 7. 包内容口径（硬断言）
