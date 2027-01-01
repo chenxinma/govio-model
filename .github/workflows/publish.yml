@@ -1,0 +1,169 @@
+name: Publish to npm (manual)
+
+# npmjs.com 发布：按 govio-map 的 X31/X32 口径，只允许 workflow_dispatch。
+# 不挂 push tag / release / schedule —— 版本一经发布不可修改，发版必须由人显式触发。
+#
+# 认证：
+#   首选 npm Trusted Publishing（OIDC）：npmjs 包设置里绑定本仓库 + workflow 文件名 publish.yml；
+#   workflow 声明 id-token: write，无需长期 token，并自动附 provenance。
+#   兜底：仓库 secret NPM_TOKEN（Granular/ Automation token，仅 govio-model 包），存在时优先使用。
+#
+# 发布与验证分离：本文件只负责发布；发布后 registry validating 可能持续数分钟，
+# 生效验证由独立的 verify-release.yml 手动触发。
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '要发布的版本号，必须与 package.json 的 version 完全一致（如 0.1.0）'
+        required: true
+        type: string
+      dry_run:
+        description: '演练（安装 + 构建 + 打包断言，不执行 npm publish）'
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write # Trusted Publishing（OIDC）+ npm provenance
+
+concurrency:
+  group: publish-npm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: pack + publish (manual)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          registry-url: https://registry.npmjs.org
+
+      # web/package-lock.json 的 tarball 指向本机镜像；不重写 lockfile，只让 npm 换回公共 registry。
+      - name: Use public npm registry for lockfile tarballs
+        run: |
+          npm config set registry https://registry.npmjs.org
+          npm config set replace-registry-host always
+          npm --version
+          node --version
+
+      - name: Install dependencies
+        run: |
+          npm ci --no-audit --no-fund
+          npm --prefix web ci --no-audit --no-fund
+
+      # 发布前闸门 1：输入版本 == package.json version
+      - name: Verify version input matches package.json
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          pkg_version="$(node -p "require('./package.json').version")"
+          want="${INPUT_VERSION#v}"
+          if [ "$pkg_version" != "$want" ]; then
+            echo "::error title=版本不一致::输入 ${INPUT_VERSION} 与 package.json version ${pkg_version} 不一致。先在 PR 里升版，再来发布。"
+            exit 1
+          fi
+          echo "版本一致：$pkg_version"
+
+      # 发布前闸门 2：该版本尚未发布（npm 版本不可变）
+      - name: Verify version is not published yet
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          want="${INPUT_VERSION#v}"
+          published="$(npm view "govio-model@${want}" version 2>/dev/null || true)"
+          if [ -n "$published" ]; then
+            echo "::error title=版本已存在::registry 上已有 govio-model@${want}。npm 版本不可变，unpublish 会让该版本号永久作废——请改版本号后重跑。"
+            exit 1
+          fi
+          echo "registry 上尚无 govio-model@${want}，可以发布"
+
+      - name: Build (in-place JS + web/dist)
+        run: |
+          npm run build
+          npm run build:web
+
+      # 发布前闸门 3：tarball 内容断言
+      - name: Pack (dry-run) and assert tarball contents
+        run: |
+          set -o pipefail
+          npm pack --dry-run --json --ignore-scripts | tee "$RUNNER_TEMP/pack.json" > /dev/null
+          node .github/workflows/scripts/verify-pack-contents.mjs < "$RUNNER_TEMP/pack.json"
+
+      - name: Pack artifact
+        run: |
+          set -euo pipefail
+          tgz="$(npm pack --json --ignore-scripts | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s)[0].filename))")"
+          echo "tgz=$tgz" >> "$GITHUB_ENV"
+          ls -l "$tgz"
+          sha256sum "$tgz" | tee "$tgz.sha256"
+
+      - name: Detect npm auth mode
+        id: auth
+        env:
+          NPM_TOKEN_SECRET: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "${NPM_TOKEN_SECRET}" ]; then
+            echo "mode=token" >> "$GITHUB_OUTPUT"
+            echo "认证方式：NPM_TOKEN secret（兜底路径）"
+          else
+            echo "mode=oidc" >> "$GITHUB_OUTPUT"
+            echo "认证方式：Trusted Publishing（OIDC），无需长期 token"
+          fi
+
+      - name: Publish (token mode)
+        if: ${{ steps.auth.outputs.mode == 'token' && inputs.dry_run == false }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          npm publish --ignore-scripts --provenance --access public --registry=https://registry.npmjs.org
+
+      - name: Publish (OIDC trusted publishing)
+        if: ${{ steps.auth.outputs.mode == 'oidc' && inputs.dry_run == false }}
+        run: |
+          set -euo pipefail
+          npm publish --ignore-scripts --provenance --access public --registry=https://registry.npmjs.org
+
+      - name: Dry run (no publish)
+        if: ${{ inputs.dry_run == true }}
+        run: |
+          set -euo pipefail
+          echo "dry_run=true：跳过 npm publish，仅验证构建与打包口径"
+          npm publish --dry-run --ignore-scripts --access public --registry=https://registry.npmjs.org
+
+      - name: Upload tgz artifact
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: npm-tgz-${{ inputs.version }}
+          path: |
+            *.tgz
+            *.tgz.sha256
+          if-no-files-found: error
+
+      - name: Summary
+        if: ${{ always() }}
+        run: |
+          {
+            echo "### npm publish（手动触发）"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "|---|---|"
+            echo "| 输入版本 | \`${{ inputs.version }}\` |"
+            echo "| dry_run | \`${{ inputs.dry_run }}\` |"
+            echo "| 认证方式 | \`${{ steps.auth.outputs.mode || '未判定' }}\` |"
+            echo ""
+            echo "> 发布成功后 npm 可能需要数分钟 validating。生效验证请另跑 \`Verify published package (manual)\` workflow，输入同一版本号。"
+          } >> "$GITHUB_STEP_SUMMARY"

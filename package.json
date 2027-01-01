@@ -10,6 +10,14 @@
     "ddl",
     "lint"
   ],
+  "homepage": "https://github.com/chenxinma/govio-model#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chenxinma/govio-model.git"
+  },
+  "bugs": {
+    "url": "https://github.com/chenxinma/govio-model/issues"
+  },
   "author": "chenxin.ma <chenxin.ma@qq.com>",
   "license": "MIT",
   "type": "module",
