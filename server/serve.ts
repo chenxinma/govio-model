@@ -10,6 +10,7 @@
  * （无当前工程，等待客户端 project_create / project_open）；带了则行为与原先一致。
  *
  * `--host` 缺省 **127.0.0.1**（不回 0.0.0.0）：/ws 无鉴权，未显式开外网前不默认暴露。
+ * 浏览器 /ws upgrade 仅接受本机 HTTP(S) Origin；非浏览器无 Origin 放行。此来源守卫不替代鉴权。
  * 静态路径裁决（解码失败 / 越界 / SPA fallback）全在 server/static-path.ts。
  */
 import { createServer } from "node:http";

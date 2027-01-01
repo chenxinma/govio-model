@@ -62,12 +62,15 @@ export function foldTurn(items: readonly ChatItem[]): ChatItem[] {
 /**
  * 一轮结束（agent_end）：折叠本轮 + 可选的「已终止」提示。
  * `aborted` 时轮末追加一行 notice —— 折叠规则与正常轮完全一致。
+ * 同一轮重复结束事件不重复追加「已终止」。
  */
 export function endTurn(items: readonly ChatItem[], turnStart: number, aborted: boolean): ChatItem[] {
   if (turnStart < 0 || turnStart > items.length) return [...items];
   const head = items.slice(0, turnStart);
   const turn = items.slice(turnStart);
-  const folded = foldTurn(turn);
+  const last = turn[turn.length - 1];
+  const alreadyAborted = last?.kind === "notice" && last.text === "已终止";
+  const folded = foldTurn(alreadyAborted ? turn.slice(0, -1) : turn);
   return aborted ? [...head, ...folded, { kind: "notice", text: "已终止" }] : [...head, ...folded];
 }
 

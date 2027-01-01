@@ -11,6 +11,7 @@
  *   - `filepath` 形状为 `{ root:'/', segments:['models','crm','source.dbml'] }`。
  */
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { ModelExporter, Parser } from "@dbml/core";
 import { resolveUse, useImportPaths } from "./imports.ts";
 import type { Database } from "@dbml/core";
@@ -24,18 +25,66 @@ export interface DbmlFilepath {
   segments?: string[];
 }
 
+/** 源文件路径的纯文本形态；不访问文件系统，Windows 盘符和 POSIX 根均可识别。 */
+export function normalizeSourcePath(path: string): string {
+  const raw = path.replace(/\\/g, "/");
+  const drive = /^[A-Za-z]:/.exec(raw)?.[0] ?? "";
+  const absolute = drive !== "" || raw.startsWith("/");
+  const stack: string[] = [];
+  for (const part of (drive ? raw.slice(drive.length) : raw).split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (stack.length > 0 && stack[stack.length - 1] !== "..") stack.pop();
+      else if (!absolute) stack.push("..");
+    } else stack.push(part);
+  }
+  const joined = stack.join("/");
+  if (drive) return `${drive}/${joined}`;
+  if (raw.startsWith("//")) return `//${joined}`;
+  return `${absolute ? "/" : ""}${joined}`;
+}
+
+export function isAbsoluteSourcePath(path: string): boolean {
+  const normalized = normalizeSourcePath(path);
+  return normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized);
+}
+
+export interface SourcePathContext {
+  /** 调用方选定的入口键；与 sources 同为绝对路径或同为相对路径。 */
+  entryPath: string;
+  absolute: boolean;
+}
+
+export function createSourcePathContext(entryPath: string): SourcePathContext {
+  const normalized = normalizeSourcePath(entryPath);
+  return { entryPath: normalized, absolute: isAbsoluteSourcePath(normalized) };
+}
+
 /**
- * 把 DBML 的 `{root,segments}` 还原成路径：
- *   · 相对挂载（root `/`）→ 去掉挂载前缀，得到工程相对路径；
- *   · Windows 盘符根（root `D:/`）→ 保留盘符，否则绝对路径入口的 findings 会和文件列表对不上。
+ * 还原 DBML token 的源路径。root `/` 既可能是相对挂载，也可能是真实 POSIX 根，
+ * 不能只凭 token 猜测：必须用入口上下文判定，Windows 盘符始终保留。
  */
-export function toRelativePath(filepath: DbmlFilepath | undefined, fallback = "<unknown>"): string {
+export function sourcePathFromToken(
+  filepath: DbmlFilepath | undefined,
+  fallback: string,
+  context: SourcePathContext
+): string {
   const segs = filepath?.segments;
   if (!Array.isArray(segs) || segs.length === 0) return fallback;
   const joined = segs.join("/");
-  const root = typeof filepath?.root === "string" ? filepath.root.replace(/\\/g, "/") : "";
+  const root = typeof filepath?.root === "string" ? normalizeSourcePath(filepath.root) : "";
   if (/^[A-Za-z]:/.test(root)) return `${root.endsWith("/") ? root : `${root}/`}${joined}`;
-  return joined;
+  const entryDrive = /^[A-Za-z]:/.exec(context.entryPath)?.[0] ?? "";
+  if (entryDrive && segs[0] === entryDrive) return normalizeSourcePath(`${entryDrive}/${segs.slice(1).join("/")}`);
+  if (root.startsWith("//")) return `${root.replace(/\/+$/, "")}/${joined}`;
+  if (!context.absolute) return joined;
+  if (context.entryPath.startsWith("//")) return `//${joined.replace(/^\/+/, "")}`;
+  return `/${joined.replace(/^\/+/, "")}`;
+}
+
+/** 兼容入口：无真实入口时保留原来的相对挂载语义；生产代码应使用 sourcePathFromToken。 */
+export function toRelativePath(filepath: DbmlFilepath | undefined, fallback = "<unknown>"): string {
+  return sourcePathFromToken(filepath, fallback, createSourcePathContext(fallback));
 }
 
 /** model JSON 里我们实际消费的最小形状（不重复声明 DBML 的完整结构） */
@@ -108,9 +157,9 @@ export interface ParsedModel {
   json?: ModelJson;
   /** 语法级 findings（已按 severity→code→path→line→column 排序） */
   findings: Finding[];
-  /** 入口文件的工程相对路径 */
+  /** 调用方选定的入口键（可工程相对，也可绝对），已归一为 POSIX。 */
   entry: string;
-  /** 参与解析的全部源文件（工程相对路径，已排序 —— 确定性纪律） */
+  /** 全部源文件与 entry 使用同一键空间，已排序 —— 确定性纪律。 */
   sources: string[];
 }
 
@@ -124,18 +173,37 @@ const mountPath = (rel: string): string => "/" + rel.replace(/^\/+/, "").split("
  * 都能拿到可定位的诊断。这是 D28 降级纪律在解析层的体现。
  */
 export function parseModel(sources: DslSource[], entry: string): ParsedModel {
-  const sorted = [...sources].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const entryPath = normalizeSourcePath(entry);
+  const sorted = sources.map((s) => ({ ...s, path: normalizeSourcePath(s.path) }))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const paths = sorted.map((s) => s.path);
-  const entryPath = mountPath(entry);
+  const context = createSourcePathContext(entryPath);
+  const mixed = sorted.find((s) => createSourcePathContext(s.path).absolute !== context.absolute);
+  if (mixed) {
+    return {
+      ok: false,
+      findings: [{
+        code: "DSL-unknown",
+        severity: "error",
+        path: entryPath,
+        line: 1,
+        column: 1,
+        message: `DSL 入口与源文件必须同为绝对路径或同为相对路径：入口 ${entryPath}，源文件 ${mixed.path}`,
+        source: "syntax",
+      }],
+      entry: entryPath,
+      sources: paths,
+    };
+  }
 
   const parser = new Parser();
   for (const s of sorted) parser.setDbmlSource(mountPath(s.path), s.text);
 
   let database: Database;
   try {
-    database = parser.parseDbmlProject(entryPath) as Database;
+    database = parser.parseDbmlProject(mountPath(entryPath)) as Database;
   } catch (err) {
-    return { ok: false, findings: errorToFindings(err, entry).sort(compareFindings), entry, sources: paths };
+    return { ok: false, findings: errorToFindings(err, entryPath).sort(compareFindings), entry: entryPath, sources: paths };
   }
 
   let json: ModelJson;
@@ -145,13 +213,13 @@ export function parseModel(sources: DslSource[], entry: string): ParsedModel {
   } catch (err) {
     return {
       ok: false,
-      findings: errorToFindings(err, entry).sort(compareFindings),
-      entry,
+      findings: errorToFindings(err, entryPath).sort(compareFindings),
+      entry: entryPath,
       sources: paths,
     };
   }
 
-  return { ok: true, database, json, findings: [], entry, sources: paths };
+  return { ok: true, database, json, findings: [], entry: entryPath, sources: paths };
 }
 
 /** 便捷：单文件解析（测试与 CLI 用） */
@@ -162,50 +230,56 @@ export function parseSingle(path: string, text: string): ParsedModel {
 /** `use * from '<path>'` 的解析与改写（纯文本 helper，双端共用） */
 export { resolveUse } from "./imports.ts";
 
+export interface CollectSourcesOptions {
+  /** 相对文件键的读盘根；源文件键本身不会因此变成绝对路径。缺省为启动 cwd。 */
+  baseDir?: string;
+}
+
 /**
- * 从磁盘递归收集一个 DSL 工程的全部源文件（跟 `use * from` 依赖）。
- * 返回的 path 均为**工程相对路径**（反斜杠已归一），并按路径排序 —— 确定性纪律。
- * 缺文件不报错，交给 parseDbmlProject 出 diags（A6-5 已证：缺依赖会报而非静默忽略）。
- *
- * `overrides`：编辑器 draft 覆盖表（工程相对路径 → 未保存文本）。
- * 命中覆盖的文件**不读磁盘**——画布实时预览的是 buffer，不是主档（draft 模型）。
+ * 递归收集源文件（跟 `use * from` 依赖）。源文件键沿入口的绝对/相对形态，已归一并排序。
+ * `overrides` 命中的文件不读磁盘；`baseDir` 只决定相对键的读盘位置，不改变源文件身份。
+ * 缺文件不抛，交给 parseDbmlProject 报诊断（A6-5）。
  */
-export function collectSources(entry: string, overrides?: Readonly<Record<string, string>>): DslSource[] {
-  const norm = (p: string): string => p.split("\\").join("/");
-  const entryRel = norm(entry);
+export function collectSources(
+  entry: string,
+  overrides?: Readonly<Record<string, string>>,
+  options: CollectSourcesOptions = {}
+): DslSource[] {
+  const normalizedOverrides: Record<string, string> = {};
+  for (const [key, text] of Object.entries(overrides ?? {})) normalizedOverrides[normalizeSourcePath(key)] = text;
+  const entryKey = normalizeSourcePath(entry);
   const out = new Map<string, string>();
-  const queue: string[] = [entryRel];
+  const queue: string[] = [entryKey];
 
   while (queue.length > 0) {
-    const rel = queue.shift() as string;
-    if (out.has(rel)) continue;
-    const override = overrides ? overrides[norm(rel)] : undefined;
+    const key = queue.shift() as string;
+    if (out.has(key)) continue;
     let text: string;
-    if (override !== undefined) {
-      text = override;
-    } else {
+    const override = normalizedOverrides[key];
+    if (override !== undefined) text = override;
+    else {
+      const readPath = options.baseDir !== undefined && !isAbsoluteSourcePath(key) ? resolve(options.baseDir, key) : key;
       try {
-        text = readFileSync(rel, "utf8");
+        text = readFileSync(readPath, "utf8");
       } catch {
-        out.set(rel, ""); // 让 DBML 报「找不到依赖」而不是在这里抛（D28 降级纪律）
+        out.set(key, ""); // 让 DBML 报「找不到依赖」而不是在这里抛（D28 降级纪律）
         continue;
       }
     }
-    out.set(rel, text);
+    out.set(key, text);
     for (const spec of useImportPaths(text)) {
-      const dep = resolveUse(rel, spec);
+      const dep = normalizeSourcePath(resolveUse(key, spec));
       if (!out.has(dep)) queue.push(dep);
     }
   }
 
   return [...out.entries()]
     .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-    .map(([p, t]) => ({ path: p, text: t }));
+    .map(([path, text]) => ({ path, text }));
 }
 
 /** 便捷：从磁盘读一个工程（递归跟 `use * from`） */
 export async function parseFromDisk(entry: string): Promise<ParsedModel> {
   const sources = collectSources(entry);
-  const entryRel = entry.split("\\").join("/");
-  return parseModel(sources, entryRel);
+  return parseModel(sources, entry);
 }

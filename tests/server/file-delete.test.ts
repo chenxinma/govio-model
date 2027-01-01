@@ -64,6 +64,25 @@ test("main.dbml 与实际工程入口不可删除，拒绝后文件仍在", () =
   }
 });
 
+test("删除扫描跳过 node_modules 和 .git，不修改其中的 DBML 文件", () => {
+  const f = fixture();
+  try {
+    const ignoredText = "use * from '../../child.dbml'\n\nTable ignored_record {\n  id bigint [pk]\n}\n";
+    const nodeModulesDir = join(f.project.dir, "node_modules", "pkg");
+    const gitDir = join(f.project.dir, ".git", "objects");
+    mkdirSync(nodeModulesDir, { recursive: true });
+    mkdirSync(gitDir, { recursive: true });
+    const ignoredFiles = [join(nodeModulesDir, "ignored.dbml"), join(gitDir, "ignored.dbml")];
+    for (const file of ignoredFiles) writeFileSync(file, ignoredText);
+
+    const result = deleteProjectDbml(f.project, "child.dbml");
+    assert.deepEqual(result.updates.map((update) => update.abs), [join(f.project.dir, "main.dbml")]);
+    for (const file of ignoredFiles) assert.equal(readFileSync(file, "utf8"), ignoredText);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test("删除请求清理草稿中的目标文件和 use，其他编辑保留", () => {
   const f = fixture();
   try {

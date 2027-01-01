@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import {
   findTableBlocks, renderTableBlock,
   type RefEndpointSpec, type RefSpec, type TableSpec,
 } from "../src/dsl/render.ts";
 import { useImportPaths } from "../src/dsl/imports.ts";
-import { resolveInProject, projectSources, type Project } from "./project.ts";
+import { normalizeSourcePath } from "../src/dsl/parse.ts";
+import { projectClientPath, normalizeProjectDrafts, resolveInProject, projectSources, type Project } from "./project.ts";
 
 export interface ProjectFile {
   file: string;
@@ -33,7 +34,7 @@ function sameFile(a: string, b: string): boolean {
   return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
-/** 当前 drafts 覆盖后的闭包 + 客户端新建文件；绝对路径只作身份，展示 key 保持工程相对。 */
+/** 当前 drafts 覆盖后的闭包 + 客户端新建文件；abs 只作身份，file 一律为工程相对键。 */
 export function projectFiles(project: Project, drafts: Readonly<Record<string, string>>): ProjectFile[] {
   const out = new Map<string, ProjectFile>();
   const add = (file: string, text: string): void => {
@@ -42,22 +43,11 @@ export function projectFiles(project: Project, drafts: Readonly<Record<string, s
     const abs = resolve(rawAbs);
     if (abs === resolve(project.dir)) return;
     const prev = out.get(abs);
-    out.set(abs, { file: prev?.file ?? file, abs, text });
+    const key = projectClientPath(project, abs);
+    if (key !== null) out.set(abs, { file: prev?.file ?? key, abs, text });
   };
-  const entryAbs = resolveInProject(project, project.entry);
-  const sources = projectSources({ ...project, entry: entryAbs ?? project.entry });
-  for (const source of sources) {
-    let file = source.path;
-    if (isAbsolute(source.path)) {
-      if (entryAbs && sameFile(source.path, entryAbs)) file = project.entry;
-      else {
-        const rel = relative(project.dir, source.path).split(sep).join("/");
-        file = rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : source.path;
-      }
-    }
-    add(file, source.text);
-  }
-  for (const [file, text] of Object.entries(drafts)) add(file, text);
+  for (const source of projectSources(project, drafts)) add(source.path, source.text);
+  for (const [file, text] of Object.entries(normalizeProjectDrafts(project, drafts))) add(file, text);
   return [...out.values()].sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
 }
 
@@ -78,7 +68,7 @@ export function canonicalTarget(
   } catch {
     // 新建表的显式目标可以尚未落盘；越界仍在上面拒绝。
   }
-  return { file: raw, abs, text };
+  return { file: projectClientPath(project, abs) ?? normalizeSourcePath(raw), abs, text };
 }
 
 export function findTableLocations(files: readonly ProjectFile[], table: string): TableLocation[] {

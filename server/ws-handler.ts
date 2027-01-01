@@ -23,14 +23,17 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
+import { isAllowedWebSocketOrigin } from "./ws-origin.ts";
 import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { phase1Keys } from "../src/dsl/metadata.ts";
+import { normalizeSourcePath } from "../src/dsl/parse.ts";
 import { loadNamingPack } from "../src/semantics/naming-pack.ts";
 import { loadManifest } from "../src/project/manifest.ts";
 import type { LoadedManifest } from "../src/project/manifest.ts";
 import {
   createProject, listProjects, loadProject, manifestClientPath, openProject, projectSources,
-  resolveInProject, ProjectError, REPO_ROOT, dataClientPath, projectDirPrefix,
+  resolveInProject, ProjectError, REPO_ROOT, dataClientPath, projectClientPath,
+  projectEntryKey, projectFindingPath, normalizeProjectDrafts,
 } from "./project.ts";
 import type { Project } from "./project.ts";
 import { runCheck, STUDIO_AVAILABLE } from "./check-bridge.ts";
@@ -157,7 +160,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
 
   const manifestForClient = (p: Project): { path: string; text: string } | null => {
     try {
-      return { path: manifestClientPath(p.manifestPath), text: readFileSync(p.manifestPath, "utf8") };
+      return { path: projectClientPath(p, p.manifestPath) ?? manifestClientPath(p.manifestPath), text: readFileSync(p.manifestPath, "utf8") };
     } catch {
       return null;
     }
@@ -166,14 +169,16 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
   const readyMessage = (p: Project): WSServerMessage => {
     const manifest = manifestForClient(p);
     const model = currentModel();
+    const sources = projectSources(p, state.lastDrafts);
+    const sourceKeys = new Set(["model.yaml", ...sources.map((s) => s.path)]);
     return {
       type: "ready",
       project: p.manifest.name,
       // 稳定工程身份：客户端重连合并（store-merge）用它判「同一工程」，不靠 name
       projectDir: dataClientPath(p.dir),
-      entry: p.entry,
-      files: projectSources(p).map((s) => ({ path: s.path, text: s.text })),
-      manifestFindings: p.manifestFindings,
+      entry: projectEntryKey(p),
+      files: sources.map((s) => ({ path: s.path, text: s.text })),
+      manifestFindings: p.manifestFindings.map((f) => ({ ...f, path: projectFindingPath(p, f.path, sourceKeys) })),
       catalog: getCatalog(),
       chatHistory: loadProjectHistory(p),
       ...(manifest !== null ? { manifest } : {}),
@@ -278,6 +283,10 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
       if (opts.destroyForeignUpgrades !== false) socket.destroy();
       return;
     }
+    if (!isAllowedWebSocketOrigin(req.headers.origin)) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      return;
+    }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
   });
 
@@ -356,7 +365,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
           // （src/reverse 的 GOVIO_CLI 是另一族既有约定，别混。）
           if (process.env.GOVIIO_DEBUG)
             console.error(`[ws] check drafts keys=${JSON.stringify(Object.keys(msg.drafts))}`);
-          state.lastDrafts = { ...msg.drafts };
+          state.lastDrafts = normalizeProjectDrafts(p, msg.drafts);
           try {
             send(ws, { type: "check_result", result: runCheck(p, msg.drafts) });
           } catch (e) {
@@ -413,7 +422,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
               break;
             }
           }
-          send(ws, { type: "saved", path: msg.path });
+          send(ws, { type: "saved", path: projectClientPath(p, abs) ?? normalizeSourcePath(msg.path) });
           for (const key of [...deletedFiles]) {
             const keyAbs = resolveInProject(p, key);
             if (keyAbs && resolve(keyAbs) === resolve(abs)) deletedFiles.delete(key);
@@ -425,7 +434,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
           const path = typeof msg.path === "string" ? msg.path : "";
           const fail = (message: string): void => send(ws, {
             type: "file_delete_error",
-            path,
+            path: p ? projectClientPath(p, path) ?? path : path,
             message,
             ...(p ? { projectDir: dataClientPath(p.dir) } : {}),
           });
@@ -445,26 +454,15 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
             fail("delete_file 的 drafts 必须是字符串映射");
             break;
           }
-          const requestedDrafts = msg.drafts ?? state.lastDrafts;
-          const combinedDrafts = { ...state.lastDrafts, ...requestedDrafts };
-          const knownKeys = [
-            ...projectSources(p).map((s) => s.path),
-            ...Object.keys(combinedDrafts),
-          ];
-          const keyForAbs = (abs: string, fallback: string): string => {
-            const hit = knownKeys.find((key) => {
-              const keyAbs = resolveInProject(p, key);
-              return keyAbs !== null && resolve(keyAbs) === resolve(abs);
-            });
-            return hit ?? fallback;
-          };
+          const requestedDrafts = normalizeProjectDrafts(p, msg.drafts ?? state.lastDrafts);
+          const combinedDrafts = normalizeProjectDrafts(p, { ...state.lastDrafts, ...requestedDrafts });
           try {
             const requestedAbs = resolveInProject(p, path);
             if (!requestedAbs) throw new Error(`删除拒绝：${path} 越出工程目录`);
-            const targetKey = keyForAbs(resolve(requestedAbs), path);
+            const targetKey = projectClientPath(p, requestedAbs) ?? normalizeSourcePath(path);
             const result = deleteProjectDbml(p, path);
             const updates = result.updates.map((update) => ({
-              path: keyForAbs(update.abs, dataClientPath(update.abs)),
+              path: projectClientPath(p, update.abs) ?? dataClientPath(update.abs),
               text: update.text,
             }));
             const resolveDraftAbs = (key: string): string | null => {
@@ -597,14 +595,13 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
             ? msg.tables.filter((t): t is string => typeof t === "string" && t.trim() !== "").map((t) => t.trim())
             : [];
           try {
-            const relDir = projectDirPrefix(p.dir);
             const result = reverseSource({
               runner: opts.reverseRunner ? opts.reverseRunner() : runnerFromEnv(),
               datasource,
               ...(schema !== undefined ? { schema } : {}),
               tables,
               ...(dialect !== undefined ? { dialect } : {}),
-              proposalPath: `${relDir}reverse-${datasource}.dbml`,
+              proposalPath: `reverse-${datasource}.dbml`,
             });
             send(ws, {
               type: "reverse_result",
@@ -637,7 +634,6 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
               },
             });
           } catch (e) {
-            const relDir = projectDirPrefix(p.dir);
             const errMsg = `逆向失败：${e instanceof Error ? e.message : String(e)}`;
             send(ws, {
               type: "reverse_result",
@@ -645,7 +641,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
                 ok: false,
                 datasource,
                 schema: schema ?? (dialect === "duckdb" ? "main" : "public"),
-                path: `${relDir}reverse-${datasource}.dbml`,
+                path: `reverse-${datasource}.dbml`,
                 tables: [],
                 evidence: [],
                 proposals: [],
@@ -653,7 +649,7 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
                 findings: [{
                   code: "CFG-070",
                   severity: "error",
-                  path: `${relDir}reverse-${datasource}.dbml`,
+                  path: `reverse-${datasource}.dbml`,
                   line: 1,
                   column: 1,
                   source: "rule",
@@ -671,11 +667,13 @@ export function setupWebSocket(server: Server, project: Project | null, opts: Se
             break;
           }
           try {
+            const entryKey = projectEntryKey(p);
             const report = checkProject({
               manifestPath: p.manifestPath,
-              manifest: p.manifest,
+              manifest: { ...p.manifest, inputs: { ...p.manifest.inputs, entry: entryKey } },
+              projectDir: p.dir,
               available: STUDIO_AVAILABLE,
-              drafts: msg.drafts ?? {},
+              drafts: normalizeProjectDrafts(p, msg.drafts ?? state.lastDrafts),
             });
             if (!report.ok || !report.manifest || !report.parsed?.json) {
               const codes = [...new Set(report.findings.slice(0, 5).map((f) => f.code))].join(", ");

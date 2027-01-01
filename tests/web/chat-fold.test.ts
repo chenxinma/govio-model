@@ -74,6 +74,14 @@ test("endTurn(aborted=true)：折叠规则不变，只在末尾多一行「已�
   );
 });
 
+test("endTurn(aborted=true)：同一轮重复 agent_end 幂等，不重复「已终止」", () => {
+  const chat = [user("停止"), think("想想"), tool("read"), say("停止前的内容")];
+  const once = endTurn(chat, 1, true);
+  const twice = endTurn(once, 1, true);
+  assert.deepEqual(twice, once);
+  assert.equal(twice.filter((item) => item.kind === "notice" && item.text === "已终止").length, 1);
+});
+
 test("foldHistory：以 user 消息为轮边界，逐轮折叠（重连后与运行态一致）", () => {
   const history: WSChatHistoryItem[] = [
     { kind: "user", text: "建张表" },

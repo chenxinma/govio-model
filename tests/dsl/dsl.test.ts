@@ -33,9 +33,10 @@ describe("parseModel：真实路径与工程解析（F3）", () => {
     assert.equal(typeof t.metadata!.layer.token!.start!.line, "number");
   });
 
-  it("toRelativePath 保留 Windows 盘符根（绝对入口路径下 findings 才能对上 files）", () => {
+  it("源路径还原保留 Windows 盘符，并用显式入口区分两种 root=/", () => {
     assert.equal(toRelativePath({ root: "D:/", segments: ["work", "a.dbml"] }), "D:/work/a.dbml");
-    assert.equal(toRelativePath({ root: "/", segments: ["models", "a.dbml"] }), "models/a.dbml");
+    assert.equal(toRelativePath({ root: "/", segments: ["models", "a.dbml"] }, "<unknown>"), "models/a.dbml");
+    assert.equal(toRelativePath({ root: "/", segments: ["work", "a.dbml"] }, "/work/main.dbml"), "/work/a.dbml");
   });
 
   it("绝对入口路径下位置索引的 path 与源文件列表一致（Windows 盘符不丢失）", () => {

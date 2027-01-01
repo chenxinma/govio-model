@@ -24,7 +24,8 @@ import {
   planRefFileGroups, resolveTableTarget,
   type ProjectFile, type RefFileGroup,
 } from "./model-targets.ts";
-import { resolveInProject, projectSources, projectDirPrefix } from "./project.ts";
+import { normalizeSourcePath } from "../src/dsl/parse.ts";
+import { projectClientPath, resolveInProject, projectDirPrefix } from "./project.ts";
 import type { Project } from "./project.ts";
 import { runnerFromEnv } from "../src/reverse/cli.ts";
 import { SEVERITY_HELP, ruleHelp } from "../src/semantics/explain.ts";
@@ -148,22 +149,9 @@ function findingsBlock(proposalFindings: WSProposal["findings"], ok: boolean): s
   return lines.join("\n");
 }
 
-/**
- * 工具入参的 file → 客户端闭包里的规范 key（与 ready.files / drafts 同形）。
- * dev 形态下 cwd=web/ 时闭包 key 可能是绝对路径，而 agent 常按工具描述传仓库相对路径；
- * 两者 resolve 到同一绝对路径时必须归一到闭包 key，否则 proposal.path 在客户端
- * files map 里查不到，Apply 永远报 stale。
- */
-export function canonicalFileKey(project: Project, file: string, draftKeys: string[]): string {
-  const abs = resolveInProject(project, file);
-  if (!abs) return file.split("\\").join("/");
-  const target = resolve(abs);
-  const keys = [...projectSources(project).map((s) => s.path), ...draftKeys];
-  for (const key of keys) {
-    const kAbs = resolveInProject(project, key);
-    if (kAbs && resolve(kAbs) === target) return key;
-  }
-  return file.split("\\").join("/");
+/** 工具入参（包括绝对路径）→ 统一的工程相对文件键；越界路径只做文本归一，仍由写盘守卫拒绝。 */
+export function canonicalFileKey(project: Project, file: string, _draftKeys: readonly string[] = []): string {
+  return projectClientPath(project, file) ?? normalizeSourcePath(file);
 }
 
 export function buildGovioTools(deps: ToolDeps): ToolDefinition[] {

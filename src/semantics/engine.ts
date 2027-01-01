@@ -8,10 +8,11 @@
  * 让编辑器、CI、Agent 回喂循环都能拿到可定位的诊断。
  */
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildPositions } from "../dsl/positions.ts";
 import { normalizeTypes } from "../dsl/normalize-types.ts";
-import { collectSources, parseModel } from "../dsl/parse.ts";
+import { collectSources, createSourcePathContext, isAbsoluteSourcePath, normalizeSourcePath, parseModel } from "../dsl/parse.ts";
 import type { ParsedModel } from "../dsl/parse.ts";
 import type { DslSource } from "../dsl/types.ts";
 import { validateModelMetadata } from "../dsl/metadata.ts";
@@ -35,11 +36,12 @@ export interface CheckProjectOptions {
   /** model.yaml 路径 */
   manifestPath: string;
   /**
-   * 注入已加载的 manifest（服务端 entry 归一场景：studio 把工程目录相对的 entry
-   * 改写成绝对路径后再传进来）。提供时跳过 loadManifest 与其加载期 findings
+   * 注入已加载的 manifest（Studio 会把 entry 归一为工程相对路径）。提供时跳过 loadManifest 与其加载期 findings
    * （加载期 findings 由调用方自行呈报）。
    */
   manifest?: ModelManifest;
+  /** 相对 entry/source/draft 键的磁盘根；不改变这些相对路径键本身。 */
+  projectDir?: string;
   /** 当前时机可用的输入；缺省 = 只跑 needs:[dsl]（编辑时防抖） */
   available?: readonly Needs[];
   /** 注入素材（Tier-1）；缺省 = 相关规则降 unknown */
@@ -110,7 +112,7 @@ export function checkProject(opts: CheckProjectOptions): ProjectReport {
   findings.push(...namingPack.findings);
 
   // 4) DSL 解析（闭包收集多文件；drafts 覆盖磁盘）
-  const loadedParsed = parseFromManifest(manifest, opts.drafts);
+  const loadedParsed = parseFromManifest(manifest, opts.drafts, opts.projectDir);
   const parsed = loadedParsed.parsed;
   const sources = loadedParsed.sources;
   findings.push(...parsed.findings);
@@ -132,10 +134,11 @@ export function checkProject(opts: CheckProjectOptions): ProjectReport {
   }
 
   // 5) 类型归一（R1）——必须在任何 DDL 导出之前
-  const { rewrites } = normalizeTypes(parsed.database, parsed.json);
+  const pathContext = createSourcePathContext(parsed.entry);
+  const { rewrites } = normalizeTypes(parsed.database, parsed.json, { fallbackPath: parsed.entry, pathContext });
 
   // 6) 位置索引（F7）+ metadata schema 校验
-  const positions = buildPositions(parsed.database, manifest.inputs.entry);
+  const positions = buildPositions(parsed.database, parsed.entry, pathContext);
   findings.push(...validateModelMetadata(parsed.json, positions));
 
   // 7) 规则引擎
@@ -194,13 +197,14 @@ export function checkProject(opts: CheckProjectOptions): ProjectReport {
 /** 按 manifest.inputs.entry 递归收集并解析（多文件工程靠 `use * from`，F6） */
 function parseFromManifest(
   manifest: ModelManifest,
-  drafts?: Readonly<Record<string, string>>
+  drafts: Readonly<Record<string, string>> | undefined,
+  projectDir: string | undefined
 ): { parsed: ParsedModel; sources: DslSource[] } {
-  const entry = manifest.inputs.entry;
-  const norm = (p: string): string => p.split("\\").join("/");
+  const entry = normalizeSourcePath(manifest.inputs.entry);
+  const readPath = projectDir !== undefined && !isAbsoluteSourcePath(entry) ? resolve(projectDir, entry) : entry;
   let text: string;
   try {
-    text = drafts?.[norm(entry)] ?? readFileSync(entry, "utf8");
+    text = drafts?.[entry] ?? readFileSync(readPath, "utf8");
   } catch {
     return {
       sources: [],
@@ -216,7 +220,7 @@ function parseFromManifest(
       },
     };
   }
-  const sources = collectSources(entry, drafts);
+  const sources = collectSources(entry, drafts, projectDir !== undefined ? { baseDir: projectDir } : {});
   return { parsed: parseModel(sources, entry), sources };
 }
 

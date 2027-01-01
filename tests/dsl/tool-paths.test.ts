@@ -4,14 +4,13 @@ import { resolve } from "node:path";
 import { loadProject } from "../../server/project.ts";
 import { canonicalFileKey } from "../../server/tools.ts";
 
-test("canonicalFileKey：绝对/反斜杠/相对路径都归一到闭包 key（prod 形态）", () => {
+test("canonicalFileKey：绝对/反斜杠/相对路径都归一到工程相对键", () => {
   const project = loadProject("models/sample");
-  const keys = Object.keys({});
-  assert.equal(canonicalFileKey(project, resolve("models/sample/crm.dbml"), keys), "models/sample/crm.dbml");
-  assert.equal(canonicalFileKey(project, "models\\sample\\crm.dbml", keys), "models/sample/crm.dbml");
+  assert.equal(canonicalFileKey(project, resolve("models/sample/crm.dbml"), []), "crm.dbml");
+  assert.equal(canonicalFileKey(project, "models\\sample\\crm.dbml", []), "crm.dbml");
 });
 
-test("canonicalFileKey：dev 形态（cwd=web/，闭包 key 为绝对路径）", () => {
+test("canonicalFileKey：绝对入口不改变 dev 形态的工程相对键", () => {
   const base = loadProject("models/sample");
   const absEntry = resolve("models/sample/main.dbml").split("\\").join("/");
   const project = {
@@ -19,9 +18,7 @@ test("canonicalFileKey：dev 形态（cwd=web/，闭包 key 为绝对路径）",
     entry: absEntry,
     manifest: { ...base.manifest, inputs: { ...base.manifest.inputs, entry: absEntry } },
   };
-  const expectedKey = resolve("models/sample/crm.dbml").split("\\").join("/");
-  // agent 按工具描述传仓库相对路径 → 必须映射到闭包的绝对 key
-  assert.equal(canonicalFileKey(project, "models/sample/crm.dbml", []), expectedKey);
-  // 缺省 file=project.entry（Windows 反斜杠）→ 同样映射
-  assert.equal(canonicalFileKey(project, project.entry, []), absEntry);
+  assert.equal(canonicalFileKey(project, "models/sample/crm.dbml", []), "crm.dbml");
+  assert.equal(canonicalFileKey(project, project.entry, []), "main.dbml");
+  assert.equal(canonicalFileKey(project, resolve("models/sample/crm.dbml"), [absEntry]), "crm.dbml");
 });

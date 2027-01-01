@@ -148,6 +148,7 @@ async function main(): Promise<void> {
   const createdSlug = `studio-smoke-${suffix}`;
   const createdDir = join(REPO_ROOT, "models", createdSlug);
   const createdEntryRel = `models/${createdSlug}/main.dbml`;
+  const createdEntryKey = "main.dbml";
   rmSync(createdDir, { recursive: true, force: true }); // 上一轮崩溃残留的兜底
 
   cleanups.push(() => { server?.kill(); });
@@ -238,9 +239,9 @@ async function main(): Promise<void> {
   c2.send({ type: "project_create", name: createdName, entry: "main.dbml", source: { kind: "blank" } });
   const ready2 = await c2.next("ready") as Extract<WSServerMessage, { type: "ready" }>;
   if (ready2.project !== createdName) fail(`新建 ready.project 错：${ready2.project}`);
-  if (ready2.entry !== createdEntryRel) fail(`新建 ready.entry 应为 ${createdEntryRel}，实际 ${ready2.entry}`);
-  if (ready2.manifest?.path !== `models/${createdSlug}/model.yaml`)
-    fail(`新建 ready.manifest.path 错：${ready2.manifest?.path}`);
+  if (ready2.entry !== createdEntryKey) fail(`新建 ready.entry 应为工程相对 ${createdEntryKey}，实际 ${ready2.entry}`);
+  if (ready2.manifest?.path !== "model.yaml")
+    fail(`新建 ready.manifest.path 应为工程相对 model.yaml，实际 ${ready2.manifest?.path}`);
   if (!ready2.manifest.text.includes("paradigm: 3nf"))
     fail("新建 ready.manifest.text 缺 paradigm: 3nf");
   if (!existsSync(join(createdDir, "model.yaml"))) fail("project_create 未在 models/<slug> 写 model.yaml");
@@ -251,7 +252,7 @@ async function main(): Promise<void> {
   if (!manifestText.includes(`entry: ${createdEntryRel}`)) fail("新建 model.yaml inputs.entry 不对");
   if (!manifestText.includes("\n")) fail("新建 model.yaml 缺 LF 换行");
   if (/\d{4}-\d{2}-\d{2}/.test(manifestText)) fail("新建 model.yaml 不应含时间戳（A1 确定性）");
-  const blankFile = ready2.files.find((f) => f.path === createdEntryRel);
+  const blankFile = ready2.files.find((f) => f.path === createdEntryKey);
   if (!blankFile) fail("新建 ready.files 缺入口 DBML");
   if (!blankFile.text.includes("模型入口")) fail("blank 入口应仅含注释头");
   if (!ready2.catalog) fail("ready 缺 catalog");
@@ -284,7 +285,7 @@ async function main(): Promise<void> {
   const savedText = "Table smoke_item {\n  id int [pk, definition: \"冒烟主键\"]\n}\n";
   c2.send({ type: "save", path: createdEntryRel, text: savedText });
   const saved = await c2.next("saved") as Extract<WSServerMessage, { type: "saved" }>;
-  if (saved.path !== createdEntryRel) fail(`saved.path 错：${saved.path}`);
+  if (saved.path !== createdEntryKey) fail(`saved.path 应为工程相对 ${createdEntryKey}：${saved.path}`);
   if (readFileSync(join(createdDir, "main.dbml"), "utf8") !== savedText) fail("save 未落盘到新建工程");
   console.log("✓ 新建工程 save：落盘成功");
 
@@ -310,8 +311,8 @@ async function main(): Promise<void> {
   c2.send({ type: "project_open", dir: "models/sample" });
   const readySample = await c2.next("ready") as Extract<WSServerMessage, { type: "ready" }>;
   if (readySample.project !== "sample-3nf") fail(`切 models/sample 后 ready.project 错：${readySample.project}`);
-  if (!readySample.files.some((f) => f.path === "models/sample/main.dbml"))
-    fail("切 models/sample 后闭包缺 models/sample/main.dbml");
+  if (!readySample.files.some((f) => f.path === "main.dbml"))
+    fail("切 models/sample 后闭包缺工程相对 main.dbml");
   console.log("✓ project_open models/sample：切工程成功");
 
   // 2.8) project_open 路径穿越守卫
@@ -332,7 +333,7 @@ async function main(): Promise<void> {
   c2.send({ type: "project_open", dir: `models/${createdSlug}` });
   const readyBack = await c2.next("ready") as Extract<WSServerMessage, { type: "ready" }>;
   if (readyBack.project !== createdName) fail(`切回新建工程后 ready.project 错：${readyBack.project}`);
-  const backFile = readyBack.files.find((f) => f.path === createdEntryRel);
+  const backFile = readyBack.files.find((f) => f.path === createdEntryKey);
   if (!backFile || !backFile.text.includes("smoke_item")) fail("切回新建工程后未读到磁盘已保存文本");
   console.log("✓ project_open 切回新建工程：成功");
 
@@ -393,8 +394,8 @@ async function main(): Promise<void> {
   const revMsg = await c2.next("reverse_result") as Extract<WSServerMessage, { type: "reverse_result" }>;
   const revRes = revMsg.result;
   if (!revRes.ok || !revRes.dsl) fail(`reverse_source 失败：${revRes.findings.map((f) => f.code + " " + f.message).join(";")}`);
-  if (revRes.path !== `models/${createdSlug}/reverse-shop.dbml`)
-    fail(`reverse_result.path 错：${revRes.path}`);
+  if (revRes.path !== "reverse-shop.dbml")
+    fail(`reverse_result.path 应为工程相对 reverse-shop.dbml：${revRes.path}`);
   if (JSON.stringify(revRes.tables) !== JSON.stringify(["customers", "orders"]))
     fail(`reverse_result.tables 错：${JSON.stringify(revRes.tables)}`);
   if (revRes.evidence.length < 3) fail(`reverse_result.evidence 应 ≥ 3 条，实际 ${revRes.evidence.length}`);

@@ -27,12 +27,15 @@ function importTargetAbs(fromAbs: string, spec: string): string {
   return resolve(abs.toLowerCase().endsWith(".dbml") ? abs : `${abs}.dbml`);
 }
 
+const DBML_SCAN_SKIP_DIRS = new Set(["node_modules", ".git"]);
+
 function listDbmlFiles(dir: string, out: string[]): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const abs = resolve(dir, entry.name);
     if (entry.isSymbolicLink()) continue;
-    if (entry.isDirectory()) listDbmlFiles(abs, out);
-    else if (entry.isFile() && extname(entry.name).toLowerCase() === ".dbml") out.push(abs);
+    if (entry.isDirectory()) {
+      if (!DBML_SCAN_SKIP_DIRS.has(entry.name)) listDbmlFiles(abs, out);
+    } else if (entry.isFile() && extname(entry.name).toLowerCase() === ".dbml") out.push(abs);
   }
 }
 

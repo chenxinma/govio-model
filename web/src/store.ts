@@ -28,7 +28,7 @@ import type {
   WSServerMessage,
 } from "../../shared/ws-protocol.ts";
 import { newDbmlFileText, tableTemplate } from "./prompts.ts";
-import { removeUseToFile, sameDbmlPath } from "./path.ts";
+import { projectFileKey, removeUseToFile, sameDbmlPath } from "./path.ts";
 import { applyOneProposal, applyProposalBatch, normalizeEol } from "./proposal-apply.ts";
 import type { ApplyChain, BatchApplyItem } from "./proposal-apply.ts";
 import { endTurn, foldHistory } from "./chat-fold.ts";
@@ -253,6 +253,30 @@ function resetProjectState() {
   };
 }
 
+const projectPathContext = (state: Pick<AppState, "entry" | "projectDir">) => ({
+  entry: state.entry,
+  entryKey: state.entry,
+  projectDir: state.projectDir,
+});
+const fileKey = (path: string, state: Pick<AppState, "entry" | "projectDir">): string =>
+  projectFileKey(path, projectPathContext(state));
+
+function normalizeCheckPaths(result: WSCheckResult, state: Pick<AppState, "entry" | "projectDir">): WSCheckResult {
+  const pos = <T extends { path: string }>(value: T): T => ({ ...value, path: fileKey(value.path, state) });
+  const record = <T extends { path: string }>(values: Record<string, T>): Record<string, T> =>
+    Object.fromEntries(Object.entries(values).map(([key, value]) => [key, pos(value)]));
+  return {
+    ...result,
+    findings: result.findings.map(pos),
+    anchors: {
+      tables: record(result.anchors.tables),
+      fields: record(result.anchors.fields),
+      refs: result.anchors.refs.map(pos),
+      ranges: record(result.anchors.ranges),
+    },
+  };
+}
+
 export const useStore = create<AppState>()((set, get) => ({
   phase: "welcome",
   project: "",
@@ -306,46 +330,54 @@ export const useStore = create<AppState>()((set, get) => ({
   chatSeed: null,
   editorFocusSeq: 0,
 
-  setActivePath: (path) => set({ activePath: path }),
+  setActivePath: (path) => set((s) => {
+    const key = fileKey(path, s);
+    return { activePath: s.files[key] !== undefined ? key : path };
+  }),
 
   setDraft: (path, text) =>
     set((s) => {
-      const prev = s.files[path];
+      const key = fileKey(path, s);
+      const prev = s.files[key];
       return {
         files: {
           ...s.files,
-          [path]: { text, savedText: prev ? prev.savedText : "" },
+          [key]: { text, savedText: prev ? prev.savedText : "" },
         },
       };
     }),
 
   markSaved: (path) =>
     set((s) => {
-      const buf = s.files[path];
+      const key = fileKey(path, s);
+      const buf = s.files[key];
       if (!buf) return {};
-      return { files: { ...s.files, [path]: { text: buf.text, savedText: buf.text } } };
+      return { files: { ...s.files, [key]: { text: buf.text, savedText: buf.text } } };
     }),
 
   createFile: (path, text) =>
     set((s) => {
-      if (s.files[path] !== undefined) return {};
+      const key = fileKey(path, s);
+      if (s.files[key] !== undefined) return {};
       return {
-        files: { ...s.files, [path]: { text: text ?? newDbmlFileText(path), savedText: "" } },
-        activePath: path,
-        deletedPaths: s.deletedPaths.filter((p) => !sameDbmlPath(p, path)),
+        files: { ...s.files, [key]: { text: text ?? newDbmlFileText(key), savedText: "" } },
+        activePath: key,
+        deletedPaths: s.deletedPaths.filter((p) => !sameDbmlPath(p, key)),
         fileError: null,
       };
     }),
 
-  applyFileDeletion: (path, updates) =>
+  applyFileDeletion: (rawPath, updates) =>
     set((s) => {
+      const path = fileKey(rawPath, s);
       const files = { ...s.files };
       const removedKeys = Object.keys(files).filter((key) => sameDbmlPath(key, path));
       for (const key of removedKeys) delete files[key];
       const chains = { ...s.applyChain };
       for (const key of Object.keys(chains)) if (sameDbmlPath(key, path)) delete chains[key];
       for (const update of updates) {
-        const key = Object.keys(files).find((candidate) => sameDbmlPath(candidate, update.path));
+        const updatePath = fileKey(update.path, s);
+        const key = Object.keys(files).find((candidate) => sameDbmlPath(candidate, updatePath));
         if (key === undefined) continue;
         const buf = files[key]!;
         const clean = buf.text === buf.savedText;
@@ -404,6 +436,17 @@ export const useStore = create<AppState>()((set, get) => ({
 
   ingestReady: (msg) => {
     const prev = get();
+    const entry = projectFileKey(msg.entry, { entry: msg.entry, entryKey: msg.entry, projectDir: msg.projectDir });
+    const incomingContext = { entry: msg.entry, entryKey: entry, projectDir: msg.projectDir };
+    const incomingPath = (path: string): string => projectFileKey(path, incomingContext);
+    const ready = {
+      ...msg,
+      entry,
+      files: msg.files.map((file) => ({ ...file, path: incomingPath(file.path) })),
+      manifestFindings: msg.manifestFindings.map((finding) => ({ ...finding, path: incomingPath(finding.path) })),
+      ...(msg.manifest ? { manifest: { ...msg.manifest, path: incomingPath(msg.manifest.path) } } : {}),
+      ...(msg.deletedPaths ? { deletedPaths: msg.deletedPaths.map(incomingPath) } : {}),
+    };
     // ws 重连会再发一次 ready：同一工程走合并（保脏 buffer / 提案），不重建
     const merged = mergeReadyFiles(
       {
@@ -413,36 +456,48 @@ export const useStore = create<AppState>()((set, get) => ({
         handledProposals: prev.handledProposals,
         manifest: prev.manifest,
         projectDir: prev.projectDir,
+        entry: prev.entry,
+        activePath: prev.activePath,
         deletedPaths: prev.deletedPaths,
       },
-      msg
+      ready
     );
     const files = merged.files;
     const manifest: ManifestBuffer | null = merged.manifest;
-    const sameProject = isSameProject(prev, msg);
-    const activePath = sameProject && prev.activePath !== null && files[prev.activePath] !== undefined
-      ? prev.activePath
-      : (files[msg.entry] ? msg.entry : (Object.keys(files)[0] ?? null));
+    const sameProject = isSameProject(prev, ready);
+    const previousActive = prev.activePath !== null
+      ? projectFileKey(prev.activePath, { entry: prev.entry, entryKey: entry, projectDir: msg.projectDir ?? prev.projectDir })
+      : null;
+    const activePath = sameProject && previousActive !== null && files[previousActive] !== undefined
+      ? previousActive
+      : (files[entry] ? entry : (Object.keys(files)[0] ?? null));
+    const applyChain = sameProject
+      ? Object.fromEntries(Object.entries(prev.applyChain).map(([path, chain]) => [
+        projectFileKey(path, { entry: prev.entry, entryKey: entry, projectDir: msg.projectDir ?? prev.projectDir }), chain,
+      ]))
+      : {};
     set({
       ...resetProjectState(),
       phase: "studio",
       project: msg.project,
       projectDir: msg.projectDir ?? "",
-      entry: msg.entry,
+      entry,
       files,
       proposals: merged.proposals,
       handledProposals: merged.handledProposals,
-      // 同一工程重连：应用链跟 proposals 一起保留（否则重连后 pending 提案会被判过期）；
-      // 换工程 = 链里的文本属于旧工程文件，必须丢
-      applyChain: sameProject ? prev.applyChain : {},
+      // 同一工程重连：应用链跟 proposals 一起保留；换工程则全部清空。
+      applyChain,
       activePath,
       deletedPaths: merged.deletedPaths,
-      findings: msg.manifestFindings,
+      findings: ready.manifestFindings,
       pendingProject: null,
       projectError: null,
       catalog: msg.catalog ?? null,
       manifest,
       manifestJustSaved: false,
+      fileError: merged.pathConflicts?.length
+        ? `同一文件的旧草稿路径存在冲突：${merged.pathConflicts.join("；")}。已优先保留激活草稿，请核对内容。`
+        : null,
       newProjectOpen: false,
       pasteOpen: false,
       reverseOpen: false,
@@ -454,29 +509,35 @@ export const useStore = create<AppState>()((set, get) => ({
   },
 
   applyCheckResult: (result) =>
-    set({
-      checkOk: result.ok,
-      findings: result.findings,
-      anchors: result.anchors,
-      model: result.model,
-      summary: result.summary,
-      states: result.states,
+    set((s) => {
+      const normalized = normalizeCheckPaths(result, s);
+      return {
+        checkOk: normalized.ok,
+        findings: normalized.findings,
+        anchors: normalized.anchors,
+        model: normalized.model,
+        summary: normalized.summary,
+        states: normalized.states,
+      };
     }),
 
   requestLocate: (pos) =>
-    set((s) => ({
-      // 只有目标文件在闭包内才切 tab：CFG-/规范包/码表类 findings 的 path
-      // （model.yaml 等）不在 files 里，切过去会卸载编辑器（内容消失）
-      // 且 tab 失去选中。闭包外保持当前文件，locate 请求照发（DslPane 自然 no-op）。
-      activePath: s.files[pos.path] !== undefined ? pos.path : s.activePath,
-      locate: { path: pos.path, line: pos.line, column: pos.column, seq: (s.locate?.seq ?? 0) + 1 },
-    })),
+    set((s) => {
+      const path = fileKey(pos.path, s);
+      return {
+        activePath: s.files[path] !== undefined ? path : s.activePath,
+        locate: { path, line: pos.line, column: pos.column, seq: (s.locate?.seq ?? 0) + 1 },
+      };
+    }),
 
   addProposal: (p) =>
-    set((s) => ({
-      proposals: s.proposals.some((x) => x.id === p.id) ? s.proposals : [...s.proposals, p],
-      chat: [...s.chat, { kind: "proposal", proposal: p }],
-    })),
+    set((s) => {
+      const proposal = { ...p, path: fileKey(p.path, s) };
+      return {
+        proposals: s.proposals.some((x) => x.id === proposal.id) ? s.proposals : [...s.proposals, proposal],
+        chat: [...s.chat, { kind: "proposal", proposal }],
+      };
+    }),
 
   discardProposal: (id) =>
     set((s) => ({ handledProposals: { ...s.handledProposals, [id]: "discarded" } })),
@@ -492,21 +553,21 @@ export const useStore = create<AppState>()((set, get) => ({
       turnStart: null,
     }),
 
-  applyProposal: (p) => {
+  applyProposal: (rawProposal) => {
     const s = get();
-    const buf = s.files[p.path];
-    if (buf === undefined) return `目标文件不在当前工程闭包内或已删除：${p.path}`;
+    const path = fileKey(rawProposal.path, s);
+    const p = { ...rawProposal, path };
+    const buf = s.files[path];
+    if (buf === undefined) return `目标文件不在当前工程闭包内或已删除：${path}`;
     const prev = buf.text;
-    // 过期判定 + 重放（fresh/chain/stale）全在 proposal-apply.ts，这里只接线。
-    const r = applyOneProposal(p, prev, s.applyChain[p.path] ?? []);
+    const r = applyOneProposal(p, prev, s.applyChain[path] ?? []);
     if (!r.ok) return r.message;
-    get().setDraft(p.path, r.text);
-    // 刷新对应 DBML 文件：切到该 tab 并定位到首个改动行（编辑器随之更新）
+    get().setDraft(path, r.text);
     const line = firstChangedLine(prev, r.text);
-    get().requestLocate({ path: p.path, line, column: 1 });
+    get().requestLocate({ path, line, column: 1 });
     set((st) => ({
       handledProposals: { ...st.handledProposals, [p.id]: "applied" },
-      applyChain: { ...st.applyChain, [p.path]: r.chain },
+      applyChain: { ...st.applyChain, [path]: r.chain },
     }));
     return null;
   },
@@ -677,10 +738,18 @@ export const useStore = create<AppState>()((set, get) => ({
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setPasteOpen: (open) => set({ pasteOpen: open }),
   setReverseOpen: (open) => set({ reverseOpen: open, reverseError: null, ...(open ? {} : { reverseResult: null }) }),
-  setReverseResult: (result) => set({ reverseResult: result, ...(result !== null ? { reverseError: null } : {}) }),
+  setReverseResult: (result) =>
+    set((s) => {
+      if (result === null) return { reverseResult: null };
+      const path = fileKey(result.path, s);
+      return {
+        reverseResult: { ...result, path, findings: result.findings.map((finding) => ({ ...finding, path: fileKey(finding.path, s) })) },
+        reverseError: null,
+      };
+    }),
   setReverseError: (err) => set({ reverseError: err }),
 
-  setCursor: (cursor) => set({ cursor }),
+  setCursor: (cursor) => set((s) => ({ cursor: cursor === null ? null : { ...cursor, path: fileKey(cursor.path, s) } })),
   setCanvasView: (view) => set({ canvasView: view }),
   toggleGroup: (key) =>
     set((s) => {
@@ -698,20 +767,24 @@ export const useStore = create<AppState>()((set, get) => ({
     set((s) => (s.manifest ? { manifest: { ...s.manifest, text }, manifestJustSaved: false } : {})),
 
   markManifestSaved: (path) =>
-    set((s) =>
-      s.manifest && s.manifest.path === path
+    set((s) => {
+      const key = fileKey(path, s);
+      return s.manifest && sameDbmlPath(s.manifest.path, key)
         ? { manifest: { ...s.manifest, savedText: s.manifest.text }, manifestJustSaved: true }
-        : {}
-    ),
+        : {};
+    }),
 
   seedChat: (text) =>
     set((s) => ({ chatSeed: { text, seq: (s.chatSeed?.seq ?? 0) + 1 } })),
 
   focusEditor: (path) =>
-    set((s) => ({
-      activePath: path !== undefined && s.files[path] !== undefined ? path : s.activePath,
-      editorFocusSeq: s.editorFocusSeq + 1,
-    })),
+    set((s) => {
+      const key = path !== undefined ? fileKey(path, s) : undefined;
+      return {
+        activePath: key !== undefined && s.files[key] !== undefined ? key : s.activePath,
+        editorFocusSeq: s.editorFocusSeq + 1,
+      };
+    }),
 }));
 
 /** 首个差异行（1-based）；相同则返回末行+1，供 Apply 后定位 */

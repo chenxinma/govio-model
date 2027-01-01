@@ -5,6 +5,7 @@
  *   · `type` 是唯一判别字段；客户端容忍未知服务端消息（switch 无 default 不崩），
  *     服务端拒绝未知/非法客户端消息（回 error，连接不断）。
  *   · 附加字段容忍：新增消息类型对旧端零破坏。
+ *   · /ws 浏览器 upgrade 只接受本机 HTTP(S) Origin；非浏览器无 Origin 放行，外部 Origin 返回 403。
  *
  * draft 模型（三栏画布的核心裁决）：
  *   · 编辑器 buffer = draft；`check` 只带**脏文件**的文本，服务端用 overrides 覆盖磁盘
@@ -19,7 +20,8 @@
  *     所有连接广播新的 `ready`（含 catalog），客户端据此切工程。
  *   · `ProjectSummary.dir` 统一为**数据根相对 POSIX 路径**（形如 `models/<slug>`；数据根 =
  *     GOVIO_HOME ?? 启动 cwd）；
- *     `entry` 为 manifest `inputs.entry` 原样（新建工程写数据根相对 `models/<slug>/<file>`）。
+ *   · `ready.entry`、`ready.files` 和 DBML 文件交互键均为工程相对 POSIX（如 `main.dbml`）；
+ *     磁盘 manifest.inputs.entry 与 ProjectSummary.entry 仍保留原样，兼容已有清单和工程列表。
  *     `project_open` 的 `dir` 接受数据根相对或绝对路径，但服务端只允许 `models/*` 下的
  *     直接子目录（resolve + realpath 前缀检查，防 `..` 与符号链接越界）。
  *   · `project_error` 的 code 约定：`PROJECT_NAME_INVALID` / `PROJECT_ENTRY_INVALID` /
@@ -101,7 +103,7 @@ export interface ProjectSummary {
   name: string;
   /** 数据根相对 POSIX 路径：`models/<slug>` */
   dir: string;
-  /** manifest `inputs.entry` 原样（数据根相对或工程相对，与 ready.entry 同源） */
+  /** manifest.inputs.entry 原样；工程列表展示用，区别于 ready.entry 的工程相对文件键 */
   entry: string;
 }
 
@@ -168,12 +170,13 @@ export type WSServerMessage =
       /** 工程身份（数据根相对 POSIX 目录，如 models/sample）：重连合并靠它判同一工程，
        *  比 name 稳定（同名工程 / 改 name 不会错并或误拆）。旧服务端缺省。 */
       projectDir?: string;
+      /** 工程相对入口键；与 files、findings、anchors 和 proposal.path 同一键空间 */
       entry: string;
       files: { path: string; text: string }[];
       manifestFindings: Finding[];
       /** DSL 补全目录（旧前端忽略不破协议） */
       catalog?: DslCatalog;
-      /** 工程清单 `model.yaml` 原文（设置面板编辑用；旧前端忽略不破协议） */
+      /** 工程清单原文；工程内 path 统一为 model.yaml（旧前端忽略不破协议） */
       manifest?: { path: string; text: string };
       /** 该工程的 agent 会话历史（打开/切换工程时回放 chat 栏） */
       chatHistory?: WSChatHistoryItem[];

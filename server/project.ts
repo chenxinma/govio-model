@@ -21,7 +21,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadManifest } from "../src/project/manifest.ts";
 import type { ModelManifest } from "../src/project/manifest.ts";
-import { collectSources, parseModel } from "../src/dsl/parse.ts";
+import { collectSources, isAbsoluteSourcePath, normalizeSourcePath, parseModel } from "../src/dsl/parse.ts";
 import type { DslSource } from "../src/dsl/types.ts";
 import type { Finding } from "../src/dsl/types.ts";
 import type { NewProjectSource, ProjectSummary } from "../shared/ws-protocol.ts";
@@ -104,8 +104,14 @@ export function loadProject(dirArg: string): Project {
     manifest = { ...manifest, inputs: { ...manifest.inputs, entry } };
   }
 
+  // 工程入口是 Studio 闭包的一部分，不能借绝对入口路径逃出工程目录。
+  const entryAbs = resolve(entry);
+  if (!isInsideDir(dir, entryAbs) || entryAbs === dir) {
+    throw new ProjectError("PROJECT_ENTRY_INVALID", `工程入口越出工程目录：${entry}`);
+  }
+
   // 加载期 findings 的 path 统一成对外形态，与 ready.manifest.path / 设置面板过滤规则对齐
-  const displayManifestPath = manifestClientPath(manifestPath);
+  const displayManifestPath = toPosix(relative(dir, manifestPath));
   return {
     dir,
     manifestPath,
@@ -117,9 +123,61 @@ export function loadProject(dirArg: string): Project {
   };
 }
 
-/** 闭包文件（磁盘文本，已排序）；drafts 由调用方覆盖（collectSources 第二参） */
-export function projectSources(project: Project): DslSource[] {
-  return collectSources(project.entry);
+/** 工程内文件键：始终为工程相对 POSIX，与数据根在工程内外无关。 */
+export function projectClientPath(project: Project, path: string): string | null {
+  const abs = resolveInProject(project, path);
+  if (!abs || resolve(abs) === resolve(project.dir)) return null;
+  return toPosix(relative(project.dir, abs));
+}
+
+/** Studio 的入口键；磁盘上的 manifest.inputs.entry 仍保持原样。 */
+export function projectEntryKey(project: Project): string {
+  const key = projectClientPath(project, project.entry);
+  if (key === null) throw new ProjectError("PROJECT_ENTRY_INVALID", "工程入口越出工程目录");
+  return key;
+}
+
+/** 草稿入参兼容绝对/相对写法，但出参始终是工程相对键；同一文件不得有两份冲突草稿。 */
+export function normalizeProjectDrafts(project: Project, drafts: Readonly<Record<string, string>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  const seen = new Map<string, { key: string; text: string }>();
+  for (const [key, text] of Object.entries(drafts)) {
+    const abs = resolveInProject(project, key);
+    const canonical = projectClientPath(project, key);
+    if (!abs || canonical === null) throw new ProjectError("PROJECT_OUT_OF_SCOPE", `草稿路径越出工程目录：${key}`);
+    const identity = process.platform === "win32" ? resolve(abs).toLowerCase() : resolve(abs);
+    const previous = seen.get(identity);
+    if (previous && previous.text !== text) {
+      throw new ProjectError("PROJECT_PATH_CONFLICT", `同一文件存在多个草稿键：${previous.key} / ${key}，请保留一个键`);
+    }
+    seen.set(identity, { key, text });
+    out[canonical] = text;
+  }
+  return out;
+}
+
+/**
+ * finding 的展示路径。绝对路径直接按物理目录边界判断，相对路径只在已知源/清单中归一；
+ * 不能把工程外的 config/... 猜成工程内文件，也不能只转换 manifest 而漏掉 DBML。
+ */
+export function projectFindingPath(project: Project, path: string, sourceKeys?: ReadonlySet<string>): string {
+  const normalized = normalizeSourcePath(path);
+  const manifestAbs = normalizeSourcePath(project.manifestPath);
+  const isManifest = normalized === manifestAbs || normalized.toLowerCase() === "model.yaml";
+  if (isManifest) return projectClientPath(project, project.manifestPath) ?? manifestClientPath(project.manifestPath);
+  if (isAbsoluteSourcePath(normalized)) {
+    const abs = resolve(normalized);
+    const rel = toPosix(relative(project.dir, abs));
+    if (isInsideDir(project.dir, abs) && rel !== "") return rel;
+    return dataClientPath(abs);
+  }
+  if (sourceKeys?.has(normalized)) return projectClientPath(project, normalized) ?? normalized;
+  return normalized;
+}
+
+/** 解析闭包：键始终工程相对，显式 project.dir 才是相对键的读盘根。 */
+export function projectSources(project: Project, drafts?: Readonly<Record<string, string>>): DslSource[] {
+  return collectSources(projectEntryKey(project), drafts ? normalizeProjectDrafts(project, drafts) : undefined, { baseDir: project.dir });
 }
 
 /**
@@ -229,7 +287,7 @@ export function createProject(input: CreateProjectInput): Project {
     } catch (e) {
       throw new ProjectError("PROJECT_LOAD_FAILED", `新建工程校验失败：${errMsg(e)}`);
     }
-    const parsed = parseModel(projectSources(project), project.entry);
+    const parsed = parseModel(projectSources(project), projectEntryKey(project));
     if (!parsed.ok)
       throw new ProjectError(
         "PROJECT_LOAD_FAILED",
@@ -359,6 +417,11 @@ function formatFindings(findings: Finding[]): string {
     .join("；");
 }
 
+function isInsideDir(dir: string, abs: string): boolean {
+  const rel = relative(dir, abs);
+  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
+}
+
 /**
  * 保存守卫：工程相对路径 → 绝对路径；越出工程目录返回 null（防路径穿越）。
  * 入参允许数据根相对（manifest entry 的形状）也允许工程内相对。
@@ -368,10 +431,7 @@ export function resolveInProject(project: Project, rel: string): string | null {
   // 三个根都试：数据根（models/x 形态）、仓库根（旧样例形态）、工程目录本身；
   // 谁都逃不出下面的 project.dir 前缀守卫，多一个候选不多一分风险。
   const candidates = [resolve(DATA_ROOT, norm), resolve(REPO_ROOT, norm), resolve(project.dir, norm)];
-  for (const abs of candidates) {
-    const prefix = project.dir.endsWith(sep) ? project.dir : project.dir + sep;
-    if (abs === project.dir || abs.startsWith(prefix)) return abs;
-  }
+  for (const abs of candidates) if (isInsideDir(project.dir, abs)) return abs;
   return null;
 }
 
