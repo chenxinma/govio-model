@@ -6,7 +6,7 @@
 
 发版是人的裁决动作：npm 的版本一经发布不可修改，`npm unpublish` 会让该版本号永久作废。因此 `publish.yml` **只提供 `workflow_dispatch`**，不挂 `push: tags`、`release: published` 或定时任务。
 
-`0.0.0-stage` 与 `0.1.0` 已手工发布到 npmjs（`0.1.0` 未包含 README，且元信息缺少后补的 `repository` / `homepage`）。`package.json` 当前为 `0.1.1`，用于补齐 README 与项目元信息；该版本可由维护者在可完成 2FA/OTP 的终端手工发布，或在 Trusted Publishing/`NPM_TOKEN` 配置完成后通过 `publish.yml` 发布。之后的新版本统一走 Actions。
+`0.0.0-stage`、`0.1.0` 为早期手工发布版本（`0.1.0` 缺少 README 与后补的 `repository` / `homepage`）；`0.1.1` 已通过 `publish.yml` 的 OIDC Trusted Publishing 发布并完成 `verify-release.yml` 验证，npmjs 页面包含 README 与完整元信息。后续版本统一走 Actions。
 
 ## 1. 一次性配置（二选一）
 
@@ -14,8 +14,9 @@
 
 1. npmjs.com → `govio-model` 包 → Settings → Trusted publishing → 添加 GitHub Actions：
    - Owner/Repo：`chenxinma/govio-model`
-   - Workflow filename：`publish.yml`（改名必须回来重配）
+   - Workflow filename：`publish.yml`（只填文件名，改名必须回来重配）
    - Environment：留空
+   - Allowed actions：**开启 `npm publish`**（以及按需 `npm dist-tag`）。npm stage publish 默认允许，但直接 publish 必须单独授权；否则 registry 会返回 `E403 OIDC permission denied for this action`。
 2. 仓库无需 secret。workflow 已声明 `permissions.id-token: write`，发布时自动用 OIDC 换取短期凭证并附带 provenance。
 
 ### 方式 B（兜底）Granular token
@@ -26,7 +27,7 @@
 
 ## 2. 准备版本（走 PR）
 
-1. 修改 `package.json` 的 `version`（同步 `package-lock.json` 根条目）。当前 `package.json` 为 `0.1.1`；下面的命令以 `0.2.0` 为例，实际请填写当前 `package.json` 的版本号，并确保 registry 尚未发布该版本。
+1. 修改 `package.json` 的 `version`（同步 `package-lock.json` 根条目）。当前 `0.1.1` 已发布；下面的命令以 `0.2.0` 为例，实际请填写当前 `package.json` 的版本号，并确保 registry 尚未发布该版本。
 2. 如有需要，补充 `docs/release-v<version>.md` 发布说明。
 3. 开 PR → CI 绿 → 合并到 `main`。
 
@@ -100,7 +101,7 @@ gh release create v0.2.0 govio-model-0.2.0.tgz \
 | 场景 | 处理 |
 |---|---|
 | 版本已在 registry | workflow 在发布前失败，不改 registry。不要 `unpublish`，改用新版本号 |
-| publish 报 E403/OIDC 权限错误 | 检查 npmjs 包 Settings 的 Trusted Publishing binding（repo 名 + workflow 文件名 `publish.yml`），补配后重跑 |
+| publish 报 E403/OIDC 权限错误 | 检查 npmjs 包 Settings 的 Trusted Publishing binding：repo/workflow 文件名（`publish.yml`）、environment 一致，且 Allowed actions 已开启 `npm publish` 后重跑 |
 | 元信息/自检失败 | 包已发布但元信息不达标：修 `package.json` 后升新版本重发，已发布版本不可改 |
 | 需要撤回 | 优先 `npm deprecate govio-model@<version> "原因"`；`unpublish` 仅在极端场景且接受版本号永久作废 |
 | 发布后验证超时 | npm 可能仍在 validating；稍后重跑 `verify-release.yml`，不要重发同版本 |
